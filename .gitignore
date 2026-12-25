@@ -1,0 +1,6 @@
+/target
+.env.local
+*.mp3
+*.flac
+*.m4a
+.DS_Store

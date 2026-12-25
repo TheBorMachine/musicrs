@@ -1,0 +1,133 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
+use ym_api::{Album, Artist, Playlist, Track};
+
+pub(crate) enum BgMsg {
+    Account(String),
+    Library {
+        liked: Vec<Track>,
+        playlists: Vec<Playlist>,
+        albums: Vec<Album>,
+        artists: Vec<Artist>,
+        podcasts: Vec<Album>,
+    },
+    List {
+        title: String,
+        tracks: Vec<Track>,
+    },
+    Lyrics {
+        track_id: String,
+        text: String,
+    },
+    Audio {
+        bytes: Vec<u8>,
+        codec: String,
+    },
+    AuthCode {
+        gen: u64,
+        user_code: String,
+        url: String,
+        expires_in: u64,
+    },
+    SignedIn {
+        gen: u64,
+        token: String,
+        name: Option<String>,
+    },
+    AuthFailed {
+        gen: u64,
+        msg: String,
+    },
+    Error(String),
+}
+
+/// What the display panel draws. All modes use real audio data.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VisMode {
+    Bars,
+    Wave,
+    Mirror,
+    Ambience,
+}
+
+impl VisMode {
+    pub(crate) const ALL: [VisMode; 4] = [
+        VisMode::Bars,
+        VisMode::Wave,
+        VisMode::Mirror,
+        VisMode::Ambience,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            VisMode::Bars => "BARS",
+            VisMode::Wave => "WAVE",
+            VisMode::Mirror => "MIRROR",
+            VisMode::Ambience => "AMB",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|mode| *mode == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|mode| mode.label().eq_ignore_ascii_case(text))
+    }
+}
+
+/// Repeat mode for the player.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepeatMode {
+    Off,
+    Playlist,
+    Track,
+}
+
+impl RepeatMode {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            RepeatMode::Off => RepeatMode::Playlist,
+            RepeatMode::Playlist => RepeatMode::Track,
+            RepeatMode::Track => RepeatMode::Off,
+        }
+    }
+}
+
+/// Selected place in the library tree. Folder rows are not selectable.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Node {
+    MyWave,
+    Liked,
+    Playlist { kind: String, title: String },
+    Album { id: String, title: String },
+    Artist { id: String, name: String },
+    Podcast { id: String, title: String },
+}
+
+pub(crate) enum Action {
+    Play(usize),
+    Toggle,
+    Stop,
+    Next,
+    Prev,
+    SignIn,
+    SignOut,
+}
+
+/// A device-flow sign-in in progress. The dialog shows the code.
+pub(crate) struct SignIn {
+    pub(crate) gen: u64,
+    pub(crate) user_code: Option<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) error: Option<String>,
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+

@@ -1,0 +1,808 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Vec2};
+use ym_api::{Album, Artist, DownloadQuality, Playlist, Track, YandexMusicClient};
+
+use crate::types::{BgMsg, Node, RepeatMode, SignIn, VisMode};
+use crate::analyzer::Analyzer;
+use crate::audio;
+use crate::constants::*;
+use crate::util::*;
+
+pub(crate) struct App {
+    pub(crate) client: YandexMusicClient,
+    pub(crate) rt: tokio::runtime::Runtime,
+    pub(crate) tx: Sender<BgMsg>,
+    pub(crate) rx: Receiver<BgMsg>,
+
+    pub(crate) account: Option<String>,
+    pub(crate) liked: Vec<Track>,
+    pub(crate) playlists: Vec<Playlist>,
+    pub(crate) albums: Vec<Album>,
+    pub(crate) artists: Vec<Artist>,
+    pub(crate) podcasts: Vec<Album>,
+
+    pub(crate) node: Node,
+    pub(crate) list_title: String,
+    pub(crate) list: Vec<Track>,
+    pub(crate) selection: Option<usize>,
+    pub(crate) open_wave: bool,
+    pub(crate) open_favourite: bool,
+    pub(crate) open_playlists: bool,
+    pub(crate) open_albums: bool,
+    pub(crate) open_artists: bool,
+    pub(crate) open_podcasts: bool,
+    pub(crate) search: String,
+    pub(crate) search_kind: ym_api::SearchType,
+    pub(crate) searching: bool,
+
+    pub(crate) current: Option<Track>,
+    pub(crate) lyrics: Option<String>,
+    pub(crate) lyrics_track: Option<String>,
+    pub(crate) quality_label: String,
+    pub(crate) buffering: bool,
+    pub(crate) playing: bool,
+    pub(crate) volume: f32,
+    pub(crate) seek_drag: Option<f32>,
+    pub(crate) shuffle: bool,
+    pub(crate) repeat: RepeatMode,
+
+    pub(crate) audio: Option<audio::Audio>,
+    pub(crate) analyzer: Analyzer,
+    pub(crate) vis_mode: VisMode,
+    pub(crate) last_frame: Instant,
+    pub(crate) status: String,
+    pub(crate) started: Instant,
+
+    pub(crate) screenshot: Option<String>,
+    pub(crate) screenshot_wanted: bool,
+    pub(crate) autoplay: bool,
+
+    pub(crate) signin: Option<SignIn>,
+    pub(crate) signin_gen: u64,
+    pub(crate) token_from_env: bool,
+}
+
+impl App {
+    pub(crate) fn new(
+        cc: &eframe::CreationContext<'_>,
+        client: YandexMusicClient,
+        screenshot: Option<String>,
+        autoplay: bool,
+        initial_mode: VisMode,
+        start_signin: bool,
+        token_from_env: bool,
+    ) -> Self {
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = BG;
+        visuals.window_fill = PANEL;
+        visuals.extreme_bg_color = PANEL_DARK;
+        visuals.override_text_color = Some(TEXT);
+        cc.egui_ctx.set_visuals(visuals);
+
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.spacing.item_spacing = Vec2::new(4.0, 4.0);
+        style.spacing.button_padding = Vec2::new(6.0, 2.0);
+        cc.egui_ctx.set_style(style);
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let (tx, rx) = channel();
+        let audio = audio::Audio::new();
+        let has_token = client.token().is_some();
+
+        let mut app = Self {
+            client,
+            rt,
+            tx,
+            rx,
+            account: None,
+            liked: Vec::new(),
+            playlists: Vec::new(),
+            albums: Vec::new(),
+            artists: Vec::new(),
+            podcasts: Vec::new(),
+            node: Node::Liked,
+            list_title: String::from("LIKED TRACKS"),
+            list: Vec::new(),
+            selection: None,
+            open_wave: false,
+            open_favourite: true,
+            open_playlists: false,
+            open_albums: false,
+            open_artists: false,
+            open_podcasts: false,
+            search: String::new(),
+            search_kind: ym_api::SearchType::Track,
+            searching: false,
+            current: None,
+            lyrics: None,
+            lyrics_track: None,
+            quality_label: String::from("--- KBPS"),
+            buffering: false,
+            playing: false,
+            volume: session_value("volume")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.8),
+            seek_drag: None,
+            shuffle: session_value("shuffle")
+                .map(|v| v == "true")
+                .unwrap_or(false),
+            repeat: match session_value("repeat").as_deref() {
+                Some("Playlist") => RepeatMode::Playlist,
+                Some("Track") => RepeatMode::Track,
+                _ => RepeatMode::Off,
+            },
+            audio,
+            analyzer: Analyzer::new(),
+            vis_mode: initial_mode,
+            last_frame: Instant::now(),
+            status: if has_token {
+                String::from("CONNECTING")
+            } else {
+                String::from("NO TOKEN")
+            },
+            started: Instant::now(),
+            screenshot,
+            screenshot_wanted: false,
+            autoplay,
+            signin: None,
+            signin_gen: 0,
+            token_from_env,
+        };
+        if start_signin {
+            app.start_sign_in();
+        } else {
+            app.load_library();
+        }
+        app
+    }
+
+    /// Start the OAuth device flow: get a code, show it, wait for the token.
+    pub(crate) fn start_sign_in(&mut self) {
+        self.signin_gen += 1;
+        let gen = self.signin_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.signin = Some(SignIn {
+            gen,
+            user_code: None,
+            url: None,
+            deadline: None,
+            error: None,
+            cancel: Arc::clone(&cancel),
+        });
+        self.status = String::from("SIGN IN · REQUESTING CODE");
+
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let auth = ym_api::DeviceAuth::new();
+            let code = match auth.request_code().await {
+                Ok(code) => code,
+                Err(error) => {
+                    let _ = tx.send(BgMsg::AuthFailed {
+                        gen,
+                        msg: error.to_string(),
+                    });
+                    return;
+                }
+            };
+            open_browser(&code.verification_url);
+            let _ = tx.send(BgMsg::AuthCode {
+                gen,
+                user_code: code.user_code.clone(),
+                url: code.verification_url.clone(),
+                expires_in: code.expires_in,
+            });
+
+            let deadline = Instant::now() + Duration::from_secs(code.expires_in.max(60));
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                match auth.poll_token(&code.device_code).await {
+                    Ok(Some(token)) => {
+                        let check = YandexMusicClient::with_token(token.access_token.clone());
+                        let name = match check.account_status().await {
+                            Ok(status) => status
+                                .account
+                                .and_then(|account| account.display_name.or(account.login)),
+                            Err(_) => None,
+                        };
+                        let _ = tx.send(BgMsg::SignedIn {
+                            gen,
+                            token: token.access_token,
+                            name,
+                        });
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = tx.send(BgMsg::AuthFailed {
+                            gen,
+                            msg: error.to_string(),
+                        });
+                        return;
+                    }
+                }
+                if Instant::now() >= deadline {
+                    let _ = tx.send(BgMsg::AuthFailed {
+                        gen,
+                        msg: String::from("the code expired"),
+                    });
+                    return;
+                }
+                tokio::time::sleep(code.poll_interval()).await;
+            }
+        });
+    }
+
+    pub(crate) fn cancel_sign_in(&mut self) {
+        if let Some(signin) = &self.signin {
+            signin.cancel.store(true, Ordering::Relaxed);
+        }
+        self.signin = None;
+        self.signin_gen += 1;
+        self.status = String::from("SIGN IN CANCELED");
+    }
+
+    /// Keep the token, save it, and load the library of the new account.
+    pub(crate) fn finish_sign_in(&mut self, token: String, name: Option<String>) {
+        self.signin = None;
+        self.client.set_token(Some(token.clone()));
+        let _ = save_dotenv_token(&token);
+        let saved = save_token_file(&token);
+
+        self.account = name;
+        if let Some(audio) = &self.audio {
+            audio.stop();
+        }
+        self.current = None;
+        self.playing = false;
+        self.buffering = false;
+        self.selection = None;
+        self.liked.clear();
+        self.playlists.clear();
+        self.list.clear();
+        self.list_title = String::from("LIKED TRACKS");
+        self.node = Node::Liked;
+        self.open_wave = false;
+        self.open_favourite = true;
+        self.open_playlists = false;
+        self.status = match saved {
+            Ok(()) => String::from("SIGNED IN · TOKEN SAVED TO .ENV.LOCAL"),
+            Err(error) => format!("SIGNED IN · CANNOT SAVE TOKEN: {error}"),
+        };
+        self.load_library();
+    }
+
+    /// Drop the token and go back to anonymous use.
+    pub(crate) fn sign_out(&mut self) {
+        if let Some(signin) = &self.signin {
+            signin.cancel.store(true, Ordering::Relaxed);
+        }
+        self.signin = None;
+        self.signin_gen += 1;
+        if let Some(audio) = &self.audio {
+            audio.stop();
+        }
+        self.client.set_token(None);
+        let _ = clear_dotenv_token();
+        let cleared = clear_token_file();
+
+        self.account = None;
+        self.current = None;
+        self.quality_label = String::from("--- KBPS");
+        self.playing = false;
+        self.buffering = false;
+        self.selection = None;
+        self.liked.clear();
+        self.playlists.clear();
+        self.list.clear();
+        self.list_title = String::from("LIKED TRACKS");
+        self.node = Node::Liked;
+        self.open_wave = false;
+        self.open_favourite = true;
+        self.open_playlists = false;
+        self.status = if self.token_from_env {
+            String::from("SIGNED OUT · REMOVE YM_TOKEN FROM THE ENV TO STAY OUT")
+        } else {
+            match cleared {
+                Ok(()) => String::from("SIGNED OUT"),
+                Err(error) => format!("SIGNED OUT · CANNOT EDIT .ENV.LOCAL: {error}"),
+            }
+        };
+    }
+
+    pub(crate) fn load_library(&self) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        if client.token().is_none() {
+            let _ = self.tx.send(BgMsg::Error(String::from(
+                "No token. Run `ym login`, then start the app again.",
+            )));
+            return;
+        }
+        self.rt.spawn(async move {
+            let uid = match client.account_status().await {
+                Ok(status) => status.uid(),
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    return;
+                }
+            };
+            let Some(uid) = uid else {
+                let _ = tx.send(BgMsg::Error(String::from("Token has no account.")));
+                return;
+            };
+            if let Ok(about) = client.account_about().await {
+                let name = about
+                    .display_name
+                    .or(about.login)
+                    .unwrap_or_else(|| format!("UID {uid}"));
+                let plus = if about.has_plus.unwrap_or(false) {
+                    "PLUS"
+                } else {
+                    "FREE"
+                };
+                let _ = tx.send(BgMsg::Account(format!("{name} · {plus}")));
+            }
+
+            let ids = client.liked_tracks(uid).await.unwrap_or_default();
+            let mut liked = Vec::with_capacity(ids.len());
+            for chunk in ids.chunks(50) {
+                match client.tracks(chunk).await {
+                    Ok(mut tracks) => liked.append(&mut tracks),
+                    Err(_) => break,
+                }
+            }
+            let playlists = client.user_playlists(uid).await.unwrap_or_default();
+            let albums = client.user_liked_albums(uid).await.unwrap_or_default();
+            let artists = client.user_liked_artists(uid).await.unwrap_or_default();
+            let podcast_ids = client.landing_podcasts().await.unwrap_or_default();
+            let mut podcasts = Vec::new();
+            for id in podcast_ids.into_iter().take(20) {
+                if let Ok(album) = client.album(&id.to_string()).await {
+                    podcasts.push(album);
+                }
+            }
+            let _ = tx.send(BgMsg::Library {
+                liked,
+                playlists,
+                albums,
+                artists,
+                podcasts,
+            });
+        });
+    }
+
+    pub(crate) fn load_playlist(&self, kind: String, title: String) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let uid = match client.account_status().await {
+                Ok(status) => status.uid(),
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    return;
+                }
+            };
+            let Some(uid) = uid else {
+                return;
+            };
+            match client.user_playlist(uid, &kind).await {
+                Ok(playlist) => {
+                    let tracks = playlist.full_tracks().cloned().collect::<Vec<_>>();
+                    let _ = tx.send(BgMsg::List {
+                        title: format!("{title} · {} TRACKS", tracks.len()),
+                        tracks,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                }
+            }
+        });
+    }
+
+    pub(crate) fn load_album(&self, id: String, title: String) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match client.album_with_tracks(&id).await {
+                Ok(album) => {
+                    let tracks: Vec<Track> = album.tracks().cloned().collect();
+                    let _ = tx.send(BgMsg::List {
+                        title: format!("{title} · {} TRACKS", tracks.len()),
+                        tracks,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                }
+            }
+        });
+    }
+
+    pub(crate) fn load_artist(&self, id: String, name: String) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match client.artist_tracks(&id, 0).await {
+                Ok(result) => {
+                    let tracks = result.tracks;
+                    let _ = tx.send(BgMsg::List {
+                        title: format!("{name} · {} TRACKS", tracks.len()),
+                        tracks,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                }
+            }
+        });
+    }
+
+    pub(crate) fn run_search(&self, text: String) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let kind = self.search_kind;
+        self.rt.spawn(async move {
+            match client.search(&text, kind, 0).await {
+                Ok(found) => {
+                    let mut tracks = Vec::new();
+                    let title = match kind {
+                        ym_api::SearchType::Track => {
+                            let found_tracks = found.tracks.map(|s| s.results).unwrap_or_default();
+                            let count = found_tracks.len();
+                            tracks = found_tracks;
+                            format!("SEARCH: {} · {} TRACKS", text.to_uppercase(), count)
+                        }
+                        ym_api::SearchType::Album => {
+                            let albums = found.albums.map(|s| s.results).unwrap_or_default();
+                            let count = albums.len();
+                            // Load tracks from the first album for playback.
+                            if let Some(album) = albums.first() {
+                                if let Ok(full) = client.album_with_tracks(&album.id.to_string()).await {
+                                    tracks = full.tracks().cloned().collect();
+                                }
+                            }
+                            format!("SEARCH: {} · {} ALBUMS", text.to_uppercase(), count)
+                        }
+                        ym_api::SearchType::Artist => {
+                            let artists = found.artists.map(|s| s.results).unwrap_or_default();
+                            let count = artists.len();
+                            if let Some(artist) = artists.first() {
+                                if let Some(id) = artist.id.as_ref() {
+                                    if let Ok(result) = client.artist_tracks(&id.to_string(), 0).await {
+                                        tracks = result.tracks;
+                                    }
+                                }
+                            }
+                            format!("SEARCH: {} · {} ARTISTS", text.to_uppercase(), count)
+                        }
+                        ym_api::SearchType::Playlist => {
+                            let playlists = found.playlists.map(|s| s.results).unwrap_or_default();
+                            let count = playlists.len();
+                            format!("SEARCH: {} · {} PLAYLISTS", text.to_uppercase(), count)
+                        }
+                        ym_api::SearchType::All => {
+                            let found_tracks = found.tracks.map(|s| s.results).unwrap_or_default();
+                            let count = found_tracks.len();
+                            tracks = found_tracks;
+                            format!("SEARCH: {} · {} TRACKS", text.to_uppercase(), count)
+                        }
+                    };
+                    let _ = tx.send(BgMsg::List { title, tracks });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                }
+            }
+        });
+    }
+
+    pub(crate) fn play_index(&mut self, index: usize) {
+        let Some(track) = self.list.get(index).cloned() else {
+            return;
+        };
+        self.selection = Some(index);
+        self.current = Some(track.clone());
+        self.lyrics = None;
+        self.lyrics_track = Some(track.id.to_string());
+        self.load_lyrics(&track);
+        self.buffering = true;
+        self.playing = false;
+        self.status = String::from("BUFFERING");
+
+        if let Some(audio) = &self.audio {
+            audio.stop();
+        }
+
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let quality = DownloadQuality::Lossless;
+            let info = match client.file_info(&track.id, quality).await {
+                Ok(info) => info,
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    return;
+                }
+            };
+            let Some(url) = info.stream_url().map(str::to_string) else {
+                let _ = tx.send(BgMsg::Error(String::from("No stream URL for this track.")));
+                return;
+            };
+            let bytes = match client
+                .http()
+                .get(url)
+                .send()
+                .await
+                .and_then(|response| response.error_for_status())
+            {
+                Ok(response) => match response.bytes().await {
+                    Ok(bytes) => bytes.to_vec(),
+                    Err(error) => {
+                        let _ = tx.send(BgMsg::Error(error.to_string()));
+                        return;
+                    }
+                },
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    return;
+                }
+            };
+            let codec = format!(
+                "{} {} KBPS",
+                info.codec.clone().unwrap_or_else(|| String::from("MP3")),
+                info.bitrate.unwrap_or(0)
+            )
+            .to_uppercase();
+            let _ = tx.send(BgMsg::Audio { bytes, codec });
+        });
+    }
+
+    pub(crate) fn next_track(&mut self) {
+        if self.list.is_empty() {
+            return;
+        }
+        let index = match self.selection {
+            Some(index) if self.shuffle => pseudo_random(self.list.len(), index),
+            Some(index) => {
+                if index + 1 >= self.list.len() {
+                    if self.repeat == RepeatMode::Playlist {
+                        0
+                    } else {
+                        self.status = String::from("END OF LIST");
+                        return;
+                    }
+                } else {
+                    index + 1
+                }
+            }
+            None => 0,
+        };
+        self.play_index(index);
+    }
+
+    pub(crate) fn prev_track(&mut self) {
+        if self.list.is_empty() {
+            return;
+        }
+        let index = match self.selection {
+            Some(0) => 0,
+            Some(index) => index - 1,
+            None => 0,
+        };
+        self.play_index(index);
+    }
+
+    pub(crate) fn handle_messages(&mut self) {
+        while let Ok(message) = self.rx.try_recv() {
+            match message {
+                BgMsg::Account(name) => {
+                    self.account = Some(name);
+                    self.status = String::from("READY");
+                }
+                BgMsg::Library { liked, playlists, albums, artists, podcasts } => {
+                    self.liked = liked;
+                    self.playlists = playlists;
+                    self.albums = albums;
+                    self.artists = artists;
+                    self.podcasts = podcasts;
+                    if self.node == Node::Liked {
+                        self.list = self.liked.clone();
+                        self.list_title = format!("LIKED TRACKS · {} TRACKS", self.list.len());
+                    }
+                    self.status = format!(
+                        "{} LIKED · {} LISTS",
+                        self.liked.len(),
+                        self.playlists.len()
+                    );
+                    if self.autoplay && !self.list.is_empty() {
+                        self.autoplay = false;
+                        self.volume = 0.0;
+                        self.play_index(0);
+                    }
+                }
+                BgMsg::List { title, tracks } => {
+                    self.list = tracks;
+                    self.selection = None;
+                    self.list_title = title;
+                    self.searching = false;
+                    self.status = self.list_title.clone();
+                }
+                BgMsg::Lyrics { track_id, text } => {
+                    if self.current.as_ref().map(|t| t.id.to_string()).as_deref() == Some(track_id.as_str()) {
+                        self.lyrics = Some(text);
+                        self.lyrics_track = Some(track_id);
+                    }
+                }
+                BgMsg::Audio { bytes, codec } => {
+                    self.quality_label = codec;
+                    match &mut self.audio {
+                        Some(audio) => match audio.play_bytes(bytes) {
+                            Ok(()) => {
+                                audio.set_volume(self.volume);
+                                self.buffering = false;
+                                self.playing = true;
+                                self.status = String::from("PLAYING");
+                            }
+                            Err(error) => {
+                                self.buffering = false;
+                                self.status = format!("DECODE ERROR: {error}");
+                            }
+                        },
+                        None => {
+                            self.buffering = false;
+                            self.status = String::from("NO AUDIO DEVICE");
+                        }
+                    }
+                }
+                BgMsg::AuthCode {
+                    gen,
+                    user_code,
+                    url,
+                    expires_in,
+                } => {
+                    if let Some(signin) = self.signin.as_mut().filter(|signin| signin.gen == gen) {
+                        signin.user_code = Some(user_code);
+                        signin.url = Some(url);
+                        signin.deadline =
+                            Some(Instant::now() + Duration::from_secs(expires_in.max(60)));
+                        self.status = String::from("SIGN IN · WAITING FOR CONFIRMATION");
+                    }
+                }
+                BgMsg::SignedIn { gen, token, name } => {
+                    if self.signin.as_ref().map(|signin| signin.gen) == Some(gen) {
+                        self.finish_sign_in(token, name);
+                    }
+                }
+                BgMsg::AuthFailed { gen, msg } => {
+                    if let Some(signin) = self.signin.as_mut().filter(|signin| signin.gen == gen) {
+                        signin.error = Some(msg.clone());
+                        self.status = format!("SIGN IN FAILED: {msg}").to_uppercase();
+                    }
+                }
+                BgMsg::Error(error) => {
+                    self.buffering = false;
+                    self.searching = false;
+                    self.status = error.to_uppercase();
+                }
+            }
+        }
+    }
+}
+
+
+impl App {
+    pub(crate) fn select_node(&mut self, node: Node) {
+        match &node {
+            Node::MyWave => {
+                self.load_wave();
+                self.status = String::from("LOADING MY WAVE");
+            }
+            Node::Liked => {
+                self.list = self.liked.clone();
+                self.list_title = format!("LIKED TRACKS · {} TRACKS", self.list.len());
+                self.status = self.list_title.clone();
+            }
+            Node::Playlist { kind, title } => {
+                self.load_playlist(kind.clone(), title.clone());
+                self.status = String::from("LOADING PLAYLIST");
+            }
+            Node::Album { id, title } => {
+                self.load_album(id.clone(), title.clone());
+                self.status = String::from("LOADING ALBUM");
+            }
+            Node::Artist { id, name } => {
+                self.load_artist(id.clone(), name.clone());
+                self.status = String::from("LOADING ARTIST");
+            }
+            Node::Podcast { id, title } => {
+                self.load_album(id.clone(), title.clone());
+                self.status = String::from("LOADING PODCAST");
+            }
+        }
+        self.node = node;
+        self.selection = None;
+    }
+
+    /// My Wave: the personal rotor station.
+    pub(crate) fn load_wave(&self) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match client.rotor_tracks("user:onyourwave", None).await {
+                Ok(sequence) => {
+                    let tracks: Vec<Track> = sequence.tracks().cloned().collect();
+                    let _ = tx.send(BgMsg::List {
+                        title: format!("MY WAVE · {} TRACKS", tracks.len()),
+                        tracks,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                }
+            }
+        });
+    }
+}
+
+impl App {
+    pub(crate) fn toggle_playback(&mut self) {
+        if let Some(audio) = &self.audio {
+            if self.buffering {
+                return;
+            }
+            if self.playing {
+                audio.pause();
+                self.playing = false;
+                self.status = String::from("PAUSED");
+            } else if self.current.is_some() && !audio.finished() {
+                audio.play();
+                self.playing = true;
+                self.status = String::from("PLAYING");
+            } else if self.selection.is_some() {
+                let index = self.selection.unwrap_or(0);
+                self.play_index(index);
+            } else if !self.list.is_empty() {
+                self.play_index(0);
+            }
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn load_lyrics(&self, track: &Track) {
+        let id = track.id.to_string();
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(supplement) = client.track_supplement(&id).await {
+                if let Some(lyrics) = supplement.lyrics {
+                    if let Some(text) = lyrics.full_lyrics {
+                        let _ = tx.send(BgMsg::Lyrics { track_id: id, text });
+                    }
+                }
+            }
+        });
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let repeat = match self.repeat {
+            RepeatMode::Off => "Off",
+            RepeatMode::Playlist => "Playlist",
+            RepeatMode::Track => "Track",
+        };
+        save_session(self.volume, self.shuffle, repeat);
+    }
+}
