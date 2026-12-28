@@ -1,4 +1,5 @@
 use super::*;
+use ym_api::Track;
 
 impl App {
     pub(crate) fn draw_list(&mut self, ui: &mut egui::Ui) {
@@ -20,20 +21,7 @@ impl App {
 
     pub(crate) fn draw_tracks(&mut self, ui: &mut egui::Ui) {
         let mut action: Option<Action> = None;
-        if !self.list_title.is_empty() {
-            let header = shorten(&self.list_title, 34);
-            let (rect, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgb(0x1B, 0x24, 0x1B));
-            ui.painter().text(
-                egui::pos2(rect.left() + 4.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                shorten(&header, 46),
-                FontId::monospace(10.0),
-                GREEN,
-            );
-        }
+        draw_list_header(ui, &self.list_title);
 
         let scroll_height = ui.available_height();
         egui::ScrollArea::vertical()
@@ -43,54 +31,10 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (index, track) in self.list.iter().enumerate() {
-                    let selected = self.selection == Some(index);
-                    let is_current = self
-                        .current
-                        .as_ref()
-                        .map(|current| current.id == track.id)
-                        .unwrap_or(false);
-                    let (rect, response) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 19.0), Sense::click());
-                    if selected {
-                        ui.painter()
-                            .rect_filled(rect, 0.0, Color32::from_rgb(0x2A, 0x3D, 0x2A));
-                    } else if response.hovered() {
-                        ui.painter()
-                            .rect_filled(rect, 0.0, Color32::from_rgb(0x1E, 0x22, 0x1E));
-                    }
-                    let color = if is_current { AMBER } else { TEXT };
-                    let painter = ui.painter();
-                    painter.text(
-                        egui::pos2(rect.left() + 4.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        format!("{:>3}", index + 1),
-                        FontId::monospace(10.0),
-                        GREEN_DIM,
-                    );
-                    let line = format!("{} – {}", track.artists_line(), track.title);
-                    let title_clip = Rect::from_min_max(
-                        egui::pos2(rect.left() + 32.0, rect.top()),
-                        egui::pos2(rect.right() - 46.0, rect.bottom()),
-                    );
-                    ui.painter().with_clip_rect(title_clip).text(
-                        egui::pos2(rect.left() + 32.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        line,
-                        FontId::proportional(12.0),
-                        color,
-                    );
-                    painter.text(
-                        egui::pos2(rect.right() - 4.0, rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        track.duration().map(format_time).unwrap_or_default(),
-                        FontId::monospace(10.0),
-                        TEXT_DIM,
-                    );
-                    if response.clicked() {
-                        self.selection = Some(index);
-                    }
-                    if response.double_clicked() {
-                        action = Some(Action::Play(index));
+                    if let Some(row_action) =
+                        draw_track_row(ui, index, track, &mut self.selection, &self.current)
+                    {
+                        action = Some(row_action);
                     }
                 }
                 if self.list.is_empty() {
@@ -102,4 +46,81 @@ impl App {
             self.play_index(index);
         }
     }
+}
+
+/// One track row: number, artist/title and duration.
+fn draw_track_row(
+    ui: &mut egui::Ui,
+    index: usize,
+    track: &Track,
+    selection: &mut Option<usize>,
+    current: &Option<Track>,
+) -> Option<Action> {
+    let selected = *selection == Some(index);
+    let is_current = current
+        .as_ref()
+        .map(|current| current.id == track.id)
+        .unwrap_or(false);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 19.0), Sense::click());
+    if selected {
+        ui.painter()
+            .rect_filled(rect, 0.0, Color32::from_rgb(0x2A, 0x3D, 0x2A));
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 0.0, Color32::from_rgb(0x1E, 0x22, 0x1E));
+    }
+    let color = if is_current { AMBER } else { TEXT };
+    let painter = ui.painter();
+    painter.text(
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        format!("{:>3}", index + 1),
+        FontId::monospace(10.0),
+        GREEN_DIM,
+    );
+    let line = format!("{} – {}", track.artists_line(), track.title);
+    let title_clip = Rect::from_min_max(
+        egui::pos2(rect.left() + 32.0, rect.top()),
+        egui::pos2(rect.right() - 46.0, rect.bottom()),
+    );
+    ui.painter().with_clip_rect(title_clip).text(
+        egui::pos2(rect.left() + 32.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        line,
+        FontId::proportional(12.0),
+        color,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 4.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        track.duration().map(format_time).unwrap_or_default(),
+        FontId::monospace(10.0),
+        TEXT_DIM,
+    );
+    if response.clicked() {
+        *selection = Some(index);
+    }
+    if response.double_clicked() {
+        Some(Action::Play(index))
+    } else {
+        None
+    }
+}
+
+fn draw_list_header(ui: &mut egui::Ui, title: &str) {
+    if title.is_empty() {
+        return;
+    }
+    let header = shorten(title, 34);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.0, Color32::from_rgb(0x1B, 0x24, 0x1B));
+    ui.painter().text(
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        shorten(&header, 46),
+        FontId::monospace(10.0),
+        GREEN,
+    );
 }
