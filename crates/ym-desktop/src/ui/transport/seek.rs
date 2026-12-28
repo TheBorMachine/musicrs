@@ -54,7 +54,8 @@ impl App {
                 self.seek_drag = Some(value);
             }
         }
-        if response.drag_stopped() {
+        // A plain click never produces `drag_stopped`, so commit on click too.
+        if (response.drag_stopped() || response.clicked()) && total > 0.0 {
             if let (Some(value), Some(audio)) = (self.seek_drag, &self.audio) {
                 audio.seek(Duration::from_secs_f32(value * total));
             }
