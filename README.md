@@ -146,6 +146,21 @@ card. Four modes, switch with the chips or the `V` key:
 The analysis does this: mix to mono, Hann window, 2048 point FFT (`rustfft`),
 40 log-spaced bands from 40 Hz to 16 kHz, then smoothing for attack and release.
 
+Keyboard shortcuts:
+
+| Key | Action |
+| --- | --- |
+| `Space`, `F8` | Play / pause (or start the selected track) |
+| `←`, `F7` | Previous track |
+| `→`, `F9` | Next track |
+| `↑` / `↓` | Volume up / down |
+| `V` | Cycle visualizer mode |
+
+`F7`–`F9` are the media keys on Mac keyboards. If macOS handles them as system
+media keys instead of passing them to the app, hold `Fn` while pressing them or
+enable "Use F1, F2, etc. keys as standard function keys" in System Settings →
+Keyboard.
+
 Flags for testing:
 
 ```sh
