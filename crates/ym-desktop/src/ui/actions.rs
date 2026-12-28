@@ -4,7 +4,6 @@ use crate::types::Action;
 impl App {
     pub(crate) fn handle_action(&mut self, action: Option<Action>) {
         match action {
-            Some(Action::Play(index)) => self.play_index(index),
             Some(Action::Toggle) => self.toggle_playback(),
             Some(Action::Stop) => {
                 if let Some(audio) = &self.audio {

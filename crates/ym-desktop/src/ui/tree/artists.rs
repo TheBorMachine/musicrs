@@ -7,7 +7,14 @@ impl App {
         } else {
             format!("ARTISTS ({})", self.artists.len())
         };
-        let (clicked, twist) = tree_row(ui, 0, &label, false, Some(self.open_artists));
+        let (clicked, twist) = tree_row(
+            ui,
+            0,
+            &label,
+            false,
+            Some(self.open_artists),
+            "Open or close liked artists",
+        );
         if twist || clicked {
             self.open_artists = !self.open_artists;
         }
@@ -25,7 +32,14 @@ impl App {
                 &self.node,
                 Node::Artist { id, .. } if *id == artist_id
             );
-            let (clicked, _) = tree_row(ui, 1, &shorten(&artist.name, 18), selected, None);
+            let (clicked, _) = tree_row(
+                ui,
+                1,
+                &shorten(&artist.name, 18),
+                selected,
+                None,
+                "Show tracks by this artist",
+            );
             if clicked {
                 *select = Some(Node::Artist {
                     id: artist_id,

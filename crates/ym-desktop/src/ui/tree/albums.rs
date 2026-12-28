@@ -7,7 +7,14 @@ impl App {
         } else {
             format!("ALBUMS ({})", self.albums.len())
         };
-        let (clicked, twist) = tree_row(ui, 0, &label, false, Some(self.open_albums));
+        let (clicked, twist) = tree_row(
+            ui,
+            0,
+            &label,
+            false,
+            Some(self.open_albums),
+            "Open or close liked albums",
+        );
         if twist || clicked {
             self.open_albums = !self.open_albums;
         }
@@ -25,7 +32,7 @@ impl App {
                 shorten(&album.title, 16),
                 album.track_count.unwrap_or(0)
             );
-            let (clicked, _) = tree_row(ui, 1, &label, selected, None);
+            let (clicked, _) = tree_row(ui, 1, &label, selected, None, "Open album");
             if clicked {
                 *select = Some(Node::Album {
                     id: album.id.to_string(),

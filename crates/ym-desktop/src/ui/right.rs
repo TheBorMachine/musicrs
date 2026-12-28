@@ -9,9 +9,9 @@ impl App {
     pub(crate) fn draw_right(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, BG);
-        let vis_height = (area.height() * 0.18).clamp(70.0, 100.0);
-        let bottom_height = (area.height() * 0.38).clamp(200.0, 280.0);
-        let lyrics_height = (area.height() - vis_height - bottom_height).max(40.0);
+        let vis_height = (area.height() * 0.16).clamp(96.0, 116.0);
+        let bottom_height = (area.height() * 0.36).clamp(240.0, 256.0);
+        let lyrics_height = (area.height() - vis_height - bottom_height).max(60.0);
 
         let vis_rect = Rect::from_min_size(area.min, Vec2::new(area.width(), vis_height));
         let lyrics_rect = Rect::from_min_size(

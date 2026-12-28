@@ -2,7 +2,14 @@ use super::*;
 
 impl App {
     pub(super) fn draw_favourite_section(&mut self, ui: &mut egui::Ui, select: &mut Option<Node>) {
-        let (clicked, twist) = tree_row(ui, 0, "FAVOURITE", false, Some(self.open_favourite));
+        let (clicked, twist) = tree_row(
+            ui,
+            0,
+            "FAVOURITE",
+            false,
+            Some(self.open_favourite),
+            "Open or close the FAVOURITE folder",
+        );
         if twist || clicked {
             self.open_favourite = !self.open_favourite;
         }
@@ -15,7 +22,14 @@ impl App {
         } else {
             format!("LIKED TRACKS ({})", self.liked.len())
         };
-        let (clicked, _) = tree_row(ui, 1, &liked_label, self.node == Node::Liked, None);
+        let (clicked, _) = tree_row(
+            ui,
+            1,
+            &liked_label,
+            self.node == Node::Liked,
+            None,
+            "Show your liked tracks",
+        );
         if clicked {
             *select = Some(Node::Liked);
         }
@@ -25,7 +39,14 @@ impl App {
         } else {
             format!("PLAYLISTS ({})", self.playlists.len())
         };
-        let (clicked, twist) = tree_row(ui, 1, &lists_label, false, Some(self.open_playlists));
+        let (clicked, twist) = tree_row(
+            ui,
+            1,
+            &lists_label,
+            false,
+            Some(self.open_playlists),
+            "Open or close your playlists",
+        );
         if twist || clicked {
             self.open_playlists = !self.open_playlists;
         }
@@ -50,7 +71,7 @@ impl App {
                 shorten(&playlist.title, 16),
                 playlist.track_count.unwrap_or(0)
             );
-            let (clicked, _) = tree_row(ui, 2, &label, selected, None);
+            let (clicked, _) = tree_row(ui, 2, &label, selected, None, "Open playlist");
             if clicked {
                 *select = Some(Node::Playlist {
                     kind,

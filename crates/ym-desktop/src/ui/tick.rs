@@ -13,12 +13,14 @@ enum Shortcut {
     PrevTrack,
     VolumeUp,
     VolumeDown,
+    ToggleMute,
+    PlaySelected,
 }
 
 /// Keyboard shortcuts in priority order. On macOS, F7/F8/F9 carry the media
 /// key icons (previous, play/pause, next) and are reported as those key codes
 /// when Fn is held or standard function keys are enabled.
-const SHORTCUTS: [(egui::Key, Shortcut); 9] = [
+const SHORTCUTS: [(egui::Key, Shortcut); 11] = [
     (egui::Key::V, Shortcut::CycleVisualizer),
     (egui::Key::Space, Shortcut::TogglePlayback),
     (egui::Key::F8, Shortcut::TogglePlayback),
@@ -28,6 +30,8 @@ const SHORTCUTS: [(egui::Key, Shortcut); 9] = [
     (egui::Key::F7, Shortcut::PrevTrack),
     (egui::Key::ArrowUp, Shortcut::VolumeUp),
     (egui::Key::ArrowDown, Shortcut::VolumeDown),
+    (egui::Key::M, Shortcut::ToggleMute),
+    (egui::Key::Enter, Shortcut::PlaySelected),
 ];
 
 impl App {
@@ -56,6 +60,41 @@ impl App {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            if self.show_help {
+                self.show_help = false;
+            } else if let Some(id) = ctx.memory(|mem| mem.focused()) {
+                ctx.memory_mut(|mem| mem.surrender_focus(id));
+            }
+            return;
+        }
+        // The `?` key shares the physical key with `/` on most layouts.
+        let help_key = ctx.input(|input| {
+            (input.modifiers.shift && input.key_pressed(egui::Key::Backtick))
+                || input.key_pressed(egui::Key::F1)
+        });
+        if help_key {
+            self.show_help = !self.show_help;
+            return;
+        }
+        if self.signin.is_some() || self.show_help {
+            return;
+        }
+        // Never steal keys while the user is typing in the search field.
+        if ctx.memory(|mem| mem.focused()).is_some() {
+            return;
+        }
+
+        let focus_search = ctx.input(|input| {
+            input.key_pressed(egui::Key::Slash)
+                || ((input.modifiers.ctrl || input.modifiers.command)
+                    && input.key_pressed(egui::Key::F))
+        });
+        if focus_search {
+            self.search_focus_requested = true;
+            return;
+        }
+
         let pressed: Vec<Shortcut> = ctx.input(|input| active_shortcuts(input).collect());
         for shortcut in pressed {
             self.apply_shortcut(shortcut);
@@ -70,14 +109,20 @@ impl App {
             Shortcut::PrevTrack => self.prev_track(),
             Shortcut::VolumeUp => self.adjust_volume(0.05),
             Shortcut::VolumeDown => self.adjust_volume(-0.05),
+            Shortcut::ToggleMute => self.toggle_mute(),
+            Shortcut::PlaySelected => {
+                if let Some(index) = self.selection {
+                    self.play_index(index);
+                } else if !self.list.is_empty() {
+                    self.play_index(0);
+                }
+            }
         }
     }
 
     fn adjust_volume(&mut self, delta: f32) {
-        self.volume = (self.volume + delta).clamp(0.0, 1.0);
-        if let Some(audio) = &self.audio {
-            audio.set_volume(self.volume);
-        }
+        let volume = (self.volume + delta).clamp(0.0, 1.0);
+        self.set_volume(volume);
     }
 
     /// Track end: move on.

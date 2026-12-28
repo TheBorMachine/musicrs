@@ -11,8 +11,6 @@ impl App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
 
-        // Logo: three chrome blocks, a small nod to old media players.
-        // Window controls (square window, no native title bar).
         let title_x = draw_window_controls(ui, rect);
         ui.painter().text(
             egui::pos2(title_x, rect.center().y),
@@ -27,17 +25,19 @@ impl App {
     /// Sign in/out chip and the account name on the right edge of the title bar.
     fn draw_account_area(&mut self, ui: &mut egui::Ui, rect: Rect) -> Option<Action> {
         let signed_in = self.client.token().is_some();
+        let label = if signed_in { "SIGN OUT" } else { "SIGN IN" };
+        let chip_width = 64.0;
         let chip = Rect::from_min_size(
-            egui::pos2(rect.right() - 68.0, rect.center().y - 8.0),
-            Vec2::new(61.0, 16.0),
+            egui::pos2(rect.right() - 4.0 - chip_width, rect.center().y - 8.0),
+            Vec2::new(chip_width, 16.0),
         );
+        let tip = if signed_in {
+            "Sign out and clear the saved token"
+        } else {
+            "Sign in to Yandex Music"
+        };
         let mut action = None;
-        if small_chip(
-            ui,
-            chip,
-            if signed_in { "SIGN OUT" } else { "SIGN IN" },
-            signed_in,
-        ) {
+        if small_chip(ui, chip, label, signed_in, tip) {
             action = Some(if signed_in {
                 Action::SignOut
             } else {
@@ -52,13 +52,25 @@ impl App {
         } else {
             String::from("OFFLINE")
         };
+        let name_text = shorten(&name, 22);
+        let name_width = ui
+            .painter()
+            .layout_no_wrap(name_text.clone(), FontId::proportional(10.0), TEXT_DIM)
+            .size()
+            .x;
         ui.painter().text(
-            egui::pos2(rect.right() - 74.0, rect.center().y),
+            egui::pos2(chip.left() - 8.0, rect.center().y),
             Align2::RIGHT_CENTER,
-            shorten(&name, 22),
+            name_text,
             FontId::proportional(10.0),
-            TEXT_DIM,
+            if signed_in { TEXT } else { TEXT_DIM },
         );
+        let name_rect = Rect::from_min_size(
+            egui::pos2(chip.left() - 12.0 - name_width, rect.center().y - 8.0),
+            Vec2::new(name_width + 8.0, 16.0),
+        );
+        ui.interact(name_rect, ui.id().with("account_name"), Sense::hover())
+            .on_hover_text(&name);
         action
     }
 }

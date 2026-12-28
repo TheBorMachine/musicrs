@@ -13,3 +13,10 @@ pub(crate) const TEXT: Color32 = Color32::from_rgb(0xC9, 0xCC, 0xD2);
 pub(crate) const TEXT_DIM: Color32 = Color32::from_rgb(0x84, 0x88, 0x92);
 
 pub(crate) const COLOR_TITLE: Color32 = Color32::from_rgb(0xD7, 0xDA, 0xE2);
+
+/// Row and header accents shared by the library tree and the track list.
+pub(crate) const ROW_SELECTED: Color32 = Color32::from_rgb(0x2A, 0x3D, 0x2A);
+pub(crate) const ROW_HOVER: Color32 = Color32::from_rgb(0x24, 0x2A, 0x24);
+pub(crate) const ROW_CURRENT: Color32 = Color32::from_rgb(0x30, 0x34, 0x27);
+pub(crate) const HEADER_BG: Color32 = Color32::from_rgb(0x1B, 0x24, 0x1B);
+pub(crate) const LED_ACTIVE: Color32 = Color32::from_rgb(0x32, 0x44, 0x32);

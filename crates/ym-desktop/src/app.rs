@@ -58,9 +58,13 @@ pub(crate) struct App {
     pub(crate) buffering: bool,
     pub(crate) playing: bool,
     pub(crate) volume: f32,
+    pub(crate) saved_volume: f32,
     pub(crate) seek_drag: Option<f32>,
     pub(crate) shuffle: bool,
     pub(crate) repeat: RepeatMode,
+    pub(crate) show_help: bool,
+    pub(crate) search_focus_requested: bool,
+    pub(crate) scroll_to_selection: Option<usize>,
 
     pub(crate) audio: Option<audio::Audio>,
     pub(crate) analyzer: Analyzer,
@@ -144,6 +148,7 @@ impl App {
             volume: session_value("volume")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0.8),
+            saved_volume: 0.8,
             seek_drag: None,
             shuffle: session_value("shuffle")
                 .map(|v| v == "true")
@@ -153,6 +158,9 @@ impl App {
                 Some("Track") => RepeatMode::Track,
                 _ => RepeatMode::Off,
             },
+            show_help: false,
+            search_focus_requested: false,
+            scroll_to_selection: None,
             audio,
             analyzer: Analyzer::new(),
             vis_mode: options.initial_mode,
@@ -170,6 +178,7 @@ impl App {
             signin_gen: 0,
             token_from_env: options.token_from_env,
         };
+        app.saved_volume = if app.volume > 0.0 { app.volume } else { 0.8 };
         if options.start_signin {
             app.start_sign_in();
         } else {
@@ -583,11 +592,30 @@ impl App {
         }
     }
 
+    pub(crate) fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if self.volume > 0.0 {
+            self.saved_volume = self.volume;
+        }
+        if let Some(audio) = &self.audio {
+            audio.set_volume(self.volume);
+        }
+    }
+
+    pub(crate) fn toggle_mute(&mut self) {
+        if self.volume > 0.0 {
+            self.set_volume(0.0);
+        } else {
+            self.set_volume(self.saved_volume.max(0.5));
+        }
+    }
+
     pub(crate) fn play_index(&mut self, index: usize) {
         let Some(track) = self.list.get(index).cloned() else {
             return;
         };
         self.selection = Some(index);
+        self.scroll_to_selection = Some(index);
         self.current = Some(track.clone());
         self.lyrics = None;
         self.lyrics_track = Some(track.id.to_string());

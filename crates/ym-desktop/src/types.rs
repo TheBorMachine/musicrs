@@ -157,7 +157,6 @@ pub(crate) struct SearchResults {
 }
 
 pub(crate) enum Action {
-    Play(usize),
     Toggle,
     Stop,
     Next,

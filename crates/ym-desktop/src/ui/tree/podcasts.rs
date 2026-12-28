@@ -7,7 +7,14 @@ impl App {
         } else {
             format!("PODCASTS ({})", self.podcasts.len())
         };
-        let (clicked, twist) = tree_row(ui, 0, &label, false, Some(self.open_podcasts));
+        let (clicked, twist) = tree_row(
+            ui,
+            0,
+            &label,
+            false,
+            Some(self.open_podcasts),
+            "Open or close podcasts",
+        );
         if twist || clicked {
             self.open_podcasts = !self.open_podcasts;
         }
@@ -21,7 +28,7 @@ impl App {
                 Node::Podcast { id, .. } if *id == album.id.to_string()
             );
             let label = shorten(&album.title, 18);
-            let (clicked, _) = tree_row(ui, 1, &label, selected, None);
+            let (clicked, _) = tree_row(ui, 1, &label, selected, None, "Open podcast");
             if clicked {
                 *select = Some(Node::Podcast {
                     id: album.id.to_string(),

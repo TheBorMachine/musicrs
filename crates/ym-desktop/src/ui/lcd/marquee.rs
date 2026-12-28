@@ -20,7 +20,19 @@ impl App {
         let layout = painter.layout_no_wrap(title.clone(), font.clone(), GREEN);
         let overflow = (layout.size().x - clip.width()).max(0.0);
         let offset = if overflow > 1.0 {
-            ((time * 34.0) as f32) % (overflow + 30.0)
+            // Pause at the start and end so the title stays readable.
+            let speed = 34.0_f64;
+            let travel = overflow as f64 / speed;
+            let hold_start = 1.0_f64;
+            let hold_end = 2.0_f64;
+            let phase = time % (hold_start + travel + hold_end);
+            if phase < hold_start {
+                0.0
+            } else if phase < hold_start + travel {
+                ((phase - hold_start) * speed) as f32
+            } else {
+                overflow
+            }
         } else {
             0.0
         };

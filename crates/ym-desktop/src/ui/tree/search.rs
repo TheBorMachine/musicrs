@@ -18,7 +18,14 @@ impl App {
         let mut open_playlists = results.open_playlists;
         let mut open_podcasts = results.open_podcasts;
 
-        let (clicked, twist) = tree_row(ui, 0, &label, false, Some(open));
+        let (clicked, twist) = tree_row(
+            ui,
+            0,
+            &label,
+            matches!(self.node, Node::SearchTracks | Node::SearchEpisodes) && !open,
+            Some(open),
+            "Open or close search results",
+        );
         if twist || clicked {
             open = !open;
         }
@@ -30,13 +37,21 @@ impl App {
                 &format!("TRACKS ({})", results.tracks.len()),
                 self.node == Node::SearchTracks,
                 None,
+                "Show matching tracks",
             );
             if clicked {
                 *select = Some(Node::SearchTracks);
             }
 
             let artists_label = format!("ARTISTS ({})", results.artists.len());
-            let (clicked, twist) = tree_row(ui, 1, &artists_label, false, Some(open_artists));
+            let (clicked, twist) = tree_row(
+                ui,
+                1,
+                &artists_label,
+                false,
+                Some(open_artists),
+                "Open or close matching artists",
+            );
             if twist || clicked {
                 open_artists = !open_artists;
             }
@@ -49,7 +64,14 @@ impl App {
                         .unwrap_or_default();
                     let selected =
                         matches!(&self.node, Node::Artist { id: node_id, .. } if *node_id == id);
-                    let (clicked, _) = tree_row(ui, 2, &shorten(&artist.name, 18), selected, None);
+                    let (clicked, _) = tree_row(
+                        ui,
+                        2,
+                        &shorten(&artist.name, 18),
+                        selected,
+                        None,
+                        "Show tracks by this artist",
+                    );
                     if clicked {
                         *select = Some(Node::Artist {
                             id,
@@ -63,7 +85,14 @@ impl App {
             }
 
             let albums_label = format!("ALBUMS ({})", results.albums.len());
-            let (clicked, twist) = tree_row(ui, 1, &albums_label, false, Some(open_albums));
+            let (clicked, twist) = tree_row(
+                ui,
+                1,
+                &albums_label,
+                false,
+                Some(open_albums),
+                "Open or close matching albums",
+            );
             if twist || clicked {
                 open_albums = !open_albums;
             }
@@ -77,7 +106,7 @@ impl App {
                         shorten(&album.title, 16),
                         album.track_count.unwrap_or(0)
                     );
-                    let (clicked, _) = tree_row(ui, 2, &label, selected, None);
+                    let (clicked, _) = tree_row(ui, 2, &label, selected, None, "Open album");
                     if clicked {
                         *select = Some(Node::Album {
                             id,
@@ -91,7 +120,14 @@ impl App {
             }
 
             let playlists_label = format!("PLAYLISTS ({})", results.playlists.len());
-            let (clicked, twist) = tree_row(ui, 1, &playlists_label, false, Some(open_playlists));
+            let (clicked, twist) = tree_row(
+                ui,
+                1,
+                &playlists_label,
+                false,
+                Some(open_playlists),
+                "Open or close matching playlists",
+            );
             if twist || clicked {
                 open_playlists = !open_playlists;
             }
@@ -111,7 +147,7 @@ impl App {
                         shorten(&playlist.title, 16),
                         playlist.track_count.unwrap_or(0)
                     );
-                    let (clicked, _) = tree_row(ui, 2, &label, selected, None);
+                    let (clicked, _) = tree_row(ui, 2, &label, selected, None, "Open playlist");
                     if clicked {
                         *select = Some(Node::Playlist {
                             kind,
@@ -125,7 +161,14 @@ impl App {
             }
 
             let podcasts_label = format!("PODCASTS ({})", results.podcasts.len());
-            let (clicked, twist) = tree_row(ui, 1, &podcasts_label, false, Some(open_podcasts));
+            let (clicked, twist) = tree_row(
+                ui,
+                1,
+                &podcasts_label,
+                false,
+                Some(open_podcasts),
+                "Open or close matching podcasts",
+            );
             if twist || clicked {
                 open_podcasts = !open_podcasts;
             }
@@ -134,8 +177,14 @@ impl App {
                     let id = podcast.id.to_string();
                     let selected =
                         matches!(&self.node, Node::Podcast { id: node_id, .. } if *node_id == id);
-                    let (clicked, _) =
-                        tree_row(ui, 2, &shorten(&podcast.title, 18), selected, None);
+                    let (clicked, _) = tree_row(
+                        ui,
+                        2,
+                        &shorten(&podcast.title, 18),
+                        selected,
+                        None,
+                        "Open podcast",
+                    );
                     if clicked {
                         *select = Some(Node::Podcast {
                             id,
@@ -154,6 +203,7 @@ impl App {
                 &format!("EPISODES ({})", results.episodes.len()),
                 self.node == Node::SearchEpisodes,
                 None,
+                "Show matching podcast episodes",
             );
             if clicked {
                 *select = Some(Node::SearchEpisodes);

@@ -12,6 +12,7 @@ mod actions;
 mod auth_modal;
 mod find;
 mod header;
+mod help;
 mod layout;
 mod lcd;
 mod list;
@@ -33,6 +34,7 @@ impl eframe::App for App {
         self.tick(ctx);
         self.layout(ctx);
         self.draw_auth_modal(ctx);
+        self.draw_help_modal(ctx);
 
         // Fake spectrum bars need a steady clock.
         ctx.request_repaint_after(Duration::from_millis(60));

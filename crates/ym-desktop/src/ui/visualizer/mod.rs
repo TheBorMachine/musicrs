@@ -7,7 +7,7 @@ mod wave;
 impl App {
     pub(crate) fn draw_visualizer(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
-        let height = 100.0;
+        let height = ui.available_height().max(70.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         bevel(ui.painter(), rect, PANEL, true);
         let panel = rect.shrink(5.0);
@@ -34,13 +34,19 @@ impl App {
         }
     }
 
-    /// Mode chips along the top right, and the active mode label on the left.
+    /// Mode chips along the top right, and the panel title on the left.
     fn draw_mode_chips(&mut self, ui: &mut egui::Ui, panel: Rect) {
         let mut chip_x = panel.right() - 5.0 - 40.0;
         for mode in VisMode::ALL.iter().rev() {
             let chip =
                 Rect::from_min_size(egui::pos2(chip_x, panel.top() + 5.0), Vec2::new(40.0, 15.0));
-            if small_chip(ui, chip, mode.label(), self.vis_mode == *mode) {
+            if small_chip(
+                ui,
+                chip,
+                mode.label(),
+                self.vis_mode == *mode,
+                "Switch visualizer (V)",
+            ) {
                 self.vis_mode = *mode;
             }
             chip_x -= 43.0;
@@ -48,7 +54,7 @@ impl App {
         ui.painter().text(
             egui::pos2(panel.left() + 8.0, panel.top() + 12.0),
             Align2::LEFT_CENTER,
-            self.vis_mode.label(),
+            "VISUALIZER",
             FontId::monospace(9.0),
             GREEN_DIM,
         );

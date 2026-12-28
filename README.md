@@ -120,23 +120,30 @@ What it does:
 
 - Left side: your Yandex Music tabs as a folder tree (`WAVE`, `FAVOURITE`),
   with nesting: `MY WAVE`, `LIKED TRACKS`, and your playlists under `PLAYLISTS`.
-  Click a folder to open or close it. The track list and the `FIND` field are
-  below the tree.
-- Right side: the track display, the visualizer and the transport.
-- Plays audio through the default output device. Click a track twice to play it.
-- Transport buttons, seek bar, volume slider, shuffle and repeat.
+  Click a folder to open or close it. The search field and the track list are
+  below the tree. Hover any row or button for a tooltip explaining what it does.
+- Right side: the visualizer, lyrics, LCD and transport.
+- Plays audio through the default output device. Click a track once to play it;
+  the currently playing track is marked in amber and the list scrolls to follow
+  it as the queue advances. `Enter` replays the selected track.
+- Transport: previous, a single play/pause key (it switches icon and lights up
+  green while playing), stop, next, shuffle (`SHUF`) and repeat (`OFF` / `ALL` /
+  `ONE`). The seek bar shows elapsed and total time; the volume row has a mute
+  button and a percentage readout.
 - `MY WAVE` loads the personal rotor station (`user:onyourwave`) and keeps
   fetching new tracks in the background as the queue runs low.
 - `FIND` searches all categories at once and shows a compact `SEARCH: <query>` folder
   at the top of the tree with `TRACKS`, `ARTISTS`, `ALBUMS`, `PLAYLISTS`,
-  `PODCASTS` and `EPISODES` (entity folders start closed). Click `NEXT` in the
-  `FIND` bar to load the next page; another page is also fetched in the
-  background as the queue runs low. The green `NEXT` highlight shows when more
-  results are available.
+  `PODCASTS` and `EPISODES` (entity folders start closed). Use `X` to clear the
+  query, `GO` (or Enter) to search, and `MORE` to load the next page; another
+  page is also fetched in the background as the queue runs low. The green
+  `MORE` highlight shows when more results are available. Shortcuts do not fire
+  while the search field has focus.
 - Sign in and out in the window. The `SIGN IN` button starts OAuth Device Flow:
   the dialog shows a short code and a copy button, and the app opens the page
   in your browser. The token goes to `.env.local`. `SIGN OUT` drops the token
-  and removes it from `.env.local`.
+  and removes it from `.env.local`. When signed out, the track list offers a
+  `SIGN IN` button and explains that search still works anonymously.
 
 The skin copies the small metal players of the early 2000s: beveled grey panels,
 a green LCD and chunky buttons.
@@ -160,8 +167,15 @@ Keyboard shortcuts:
 | `Space`, `F8` | Play / pause (or start the selected track) |
 | `←`, `F7` | Previous track |
 | `→`, `F9` | Next track |
+| `Enter` | Play the selected track |
 | `↑` / `↓` | Volume up / down |
+| `M` | Mute / unmute |
 | `V` | Cycle visualizer mode |
+| `/`, `Ctrl+F` | Focus the search field |
+| `?`, `F1` | Show keyboard shortcuts (also the `KEYS` chip in the status bar) |
+| `Esc` | Close help, or leave the search field |
+
+Pressing `?` requires Shift on most keyboard layouts; `F1` is an alternative.
 
 `F7`–`F9` are the media keys on Mac keyboards. If macOS handles them as system
 media keys instead of passing them to the app, hold `Fn` while pressing them or

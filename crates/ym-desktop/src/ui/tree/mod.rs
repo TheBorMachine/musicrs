@@ -15,15 +15,13 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, panel_height), Sense::hover());
         bevel(ui.painter(), rect, PANEL, true);
         let inner = rect.shrink(5.0);
-        ui.painter().text(
-            egui::pos2(inner.left() + 2.0, inner.top() + 8.0),
-            Align2::LEFT_CENTER,
-            "YANDEX MUSIC",
-            FontId::monospace(9.0),
-            TEXT_DIM,
+        let header = Rect::from_min_max(
+            egui::pos2(inner.left(), inner.top()),
+            egui::pos2(inner.right(), inner.top() + 16.0),
         );
+        section_header(ui, header, "YANDEX MUSIC");
 
-        let body = Rect::from_min_max(egui::pos2(inner.left(), inner.top() + 16.0), inner.max);
+        let body = Rect::from_min_max(egui::pos2(inner.left(), inner.top() + 18.0), inner.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("tree"));
         child.set_clip_rect(body);
 
@@ -61,7 +59,7 @@ impl App {
         if let Some(results) = &self.search_results {
             rows += search_tree_rows(results);
         }
-        (34.0 + rows as f32 * 19.0).clamp(110.0, 340.0)
+        (38.0 + rows as f32 * 20.0).clamp(120.0, 320.0)
     }
 
     fn library_tree_rows(&self) -> usize {
