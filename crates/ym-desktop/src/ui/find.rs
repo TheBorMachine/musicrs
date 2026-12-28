@@ -129,7 +129,7 @@ fn draw_go_button(ui: &mut egui::Ui) -> bool {
 /// Highlighted green when another page is available, dim otherwise.
 fn draw_next_page_button(ui: &mut egui::Ui, has_more: bool, loading: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(44.0, ui.available_height().max(16.0)),
+        Vec2::new(32.0, ui.available_height().max(16.0)),
         Sense::click(),
     );
     let enabled = has_more && !loading;
