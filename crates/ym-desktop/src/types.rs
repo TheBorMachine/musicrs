@@ -30,6 +30,16 @@ pub(crate) enum BgMsg {
         queue: String,
         error: String,
     },
+    /// One page of grouped search results (`page == 0` replaces, higher pages append).
+    SearchPage {
+        query: String,
+        page: u32,
+        result: Box<ym_api::SearchResult>,
+    },
+    SearchError {
+        query: String,
+        error: String,
+    },
     Lyrics {
         track_id: String,
         text: String,
@@ -122,6 +132,28 @@ pub(crate) enum Node {
     Album { id: String, title: String },
     Artist { id: String, name: String },
     Podcast { id: String, title: String },
+    SearchTracks,
+    SearchEpisodes,
+}
+
+/// Grouped search results shown as folders in the library tree.
+#[derive(Default)]
+pub(crate) struct SearchResults {
+    pub(crate) query: String,
+    pub(crate) page: u32,
+    pub(crate) has_more: bool,
+    pub(crate) loading_more: bool,
+    pub(crate) tracks: Vec<Track>,
+    pub(crate) episodes: Vec<Track>,
+    pub(crate) artists: Vec<Artist>,
+    pub(crate) albums: Vec<Album>,
+    pub(crate) playlists: Vec<Playlist>,
+    pub(crate) podcasts: Vec<Album>,
+    pub(crate) open: bool,
+    pub(crate) open_artists: bool,
+    pub(crate) open_albums: bool,
+    pub(crate) open_playlists: bool,
+    pub(crate) open_podcasts: bool,
 }
 
 pub(crate) enum Action {

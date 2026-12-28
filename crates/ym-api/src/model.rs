@@ -405,6 +405,10 @@ pub struct SearchResult {
     pub artists: Option<SearchSection<Artist>>,
     #[serde(default)]
     pub playlists: Option<SearchSection<Playlist>>,
+    #[serde(default)]
+    pub podcasts: Option<SearchSection<Album>>,
+    #[serde(default, rename = "podcast_episodes")]
+    pub podcast_episodes: Option<SearchSection<Track>>,
 }
 
 /// What to search for.
@@ -416,6 +420,8 @@ pub enum SearchType {
     Album,
     Artist,
     Playlist,
+    Podcast,
+    PodcastEpisode,
 }
 
 impl SearchType {
@@ -426,6 +432,8 @@ impl SearchType {
             SearchType::Album => "album",
             SearchType::Artist => "artist",
             SearchType::Playlist => "playlist",
+            SearchType::Podcast => "podcast",
+            SearchType::PodcastEpisode => "podcast_episode",
         }
     }
 }
@@ -564,7 +572,6 @@ impl RotorEvent {
     }
 }
 
-
 /// `GET /tracks/{id}/supplement`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TrackSupplement {
@@ -579,7 +586,6 @@ pub struct TrackLyricsInfo {
     pub text_language: Option<String>,
 }
 
-
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LikedAlbum {
     #[serde(default)]
@@ -591,7 +597,6 @@ pub struct LikedArtist {
     #[serde(default)]
     pub artist: Artist,
 }
-
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PodcastLanding {

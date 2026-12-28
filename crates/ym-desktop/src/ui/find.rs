@@ -1,5 +1,4 @@
 use super::*;
-use ym_api::SearchType;
 
 impl App {
     pub(crate) fn draw_find(&mut self, ui: &mut egui::Ui) {
@@ -10,19 +9,24 @@ impl App {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("find"));
         child.set_clip_rect(inner);
 
-        let (submitted, go, cycle_kind) = child
+        let (submitted, go, next_page) = child
             .horizontal(|ui| {
                 ui.label(RichText::new("FIND").monospace().color(TEXT_DIM).size(9.0));
-                let field_width = (inner.width() - 76.0).max(30.0);
+                let field_width = (inner.width() - 112.0).max(30.0);
                 let submitted = draw_search_field(ui, &mut self.search, field_width);
                 let go = draw_go_button(ui);
-                let cycle_kind = draw_kind_button(ui, self.search_kind);
-                (submitted, go, cycle_kind)
+                let (has_more, loading) = self
+                    .search_results
+                    .as_ref()
+                    .map(|results| (results.has_more, results.loading_more))
+                    .unwrap_or((false, false));
+                let next_page = draw_next_page_button(ui, has_more, loading);
+                (submitted, go, next_page)
             })
             .inner;
 
-        if cycle_kind {
-            self.search_kind = next_search_kind(self.search_kind);
+        if next_page {
+            self.load_search_more();
         }
         if (submitted || go) && !self.search.trim().is_empty() && !self.searching {
             self.searching = true;
@@ -76,32 +80,33 @@ fn draw_go_button(ui: &mut egui::Ui) -> bool {
     response.clicked()
 }
 
-fn draw_kind_button(ui: &mut egui::Ui, kind: SearchType) -> bool {
+/// Beveled "NEXT" button that loads the next page of search results.
+/// Highlighted green when another page is available, dim otherwise.
+fn draw_next_page_button(ui: &mut egui::Ui, has_more: bool, loading: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(54.0, ui.available_height().max(16.0)),
+        Vec2::new(44.0, ui.available_height().max(16.0)),
         Sense::click(),
     );
+    let enabled = has_more && !loading;
     let pressed = response.is_pointer_button_down_on();
-    bevel(ui.painter(), rect, PANEL, !pressed);
+    bevel(ui.painter(), rect, PANEL, enabled && !pressed);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        kind.as_str().to_uppercase(),
-        FontId::monospace(8.0),
-        if response.hovered() {
+        if loading { "..." } else { "NEXT" },
+        FontId::monospace(9.0),
+        if !enabled {
+            TEXT_DIM
+        } else if response.hovered() {
             Color32::WHITE
         } else {
-            TEXT
+            GREEN
         },
     );
-    response.clicked()
-}
-
-fn next_search_kind(kind: SearchType) -> SearchType {
-    match kind {
-        SearchType::Track => SearchType::Album,
-        SearchType::Album => SearchType::Artist,
-        SearchType::Artist => SearchType::All,
-        _ => SearchType::Track,
-    }
+    let response = response.on_hover_text(if has_more {
+        "Load next page of search results"
+    } else {
+        "No more search pages"
+    });
+    enabled && response.clicked()
 }

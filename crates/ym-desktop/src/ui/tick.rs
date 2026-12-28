@@ -35,6 +35,7 @@ impl App {
     pub(crate) fn tick(&mut self, ctx: &egui::Context) {
         self.handle_messages();
         self.maybe_extend_wave();
+        self.maybe_extend_search();
         self.update_analyzer();
         self.handle_shortcuts(ctx);
         self.handle_track_end();

@@ -129,7 +129,7 @@ USAGE:
 COMMANDS:
   login                    Sign in with OAuth Device Flow, save the token to .env.local
   account                  Show the signed-in account
-  search <text> [type]     Search (type: track, album, artist, playlist, all)
+  search <text> [type]     Search (type: track, album, artist, playlist, podcast, podcast_episode, all)
   track <id>               Show one track
   album <id>               Show an album with its tracks
   artist <id>              Show an artist and their albums
@@ -242,6 +242,8 @@ async fn search(
         Some("album") | Some("albums") => SearchType::Album,
         Some("artist") | Some("artists") => SearchType::Artist,
         Some("playlist") | Some("playlists") => SearchType::Playlist,
+        Some("podcast") | Some("podcasts") => SearchType::Podcast,
+        Some("podcast_episode") | Some("episode") | Some("episodes") => SearchType::PodcastEpisode,
         Some(other) => return Err(format!("unknown search type: {other}").into()),
     };
 

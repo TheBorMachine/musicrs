@@ -83,7 +83,7 @@ it to the UI. The type is `Clone` and cheap to copy.
 | Area | Methods |
 | --- | --- |
 | Account | `account_status`, `account_about`, `uid` |
-| Search | `search` (all, track, album, artist, playlist) |
+| Search | `search` (all, track, album, artist, playlist, podcast, podcast_episode) |
 | Tracks | `track`, `tracks` (batch), `similar_tracks` |
 | Albums | `album`, `album_with_tracks` |
 | Artists | `artist`, `artist_tracks`, `artist_direct_albums` |
@@ -127,6 +127,12 @@ What it does:
 - Transport buttons, seek bar, volume slider, shuffle and repeat.
 - `MY WAVE` loads the personal rotor station (`user:onyourwave`) and keeps
   fetching new tracks in the background as the queue runs low.
+- `FIND` searches all categories at once and shows a compact `SEARCH: <query>` folder
+  at the top of the tree with `TRACKS`, `ARTISTS`, `ALBUMS`, `PLAYLISTS`,
+  `PODCASTS` and `EPISODES` (entity folders start closed). Click `NEXT` in the
+  `FIND` bar to load the next page; another page is also fetched in the
+  background as the queue runs low. The green `NEXT` highlight shows when more
+  results are available.
 - Sign in and out in the window. The `SIGN IN` button starts OAuth Device Flow:
   the dialog shows a short code and a copy button, and the app opens the page
   in your browser. The token goes to `.env.local`. `SIGN OUT` drops the token
@@ -190,7 +196,7 @@ ym [--token <TOKEN>] <command>
 
 login                    Sign in with OAuth Device Flow
 account                  Show the signed-in account
-search <text> [type]     Search (track, album, artist, playlist, all)
+search <text> [type]     Search (track, album, artist, playlist, podcast, podcast_episode, all)
 track <id>               Show one track
 album <id>               Show an album with its tracks
 artist <id>              Show an artist and their albums

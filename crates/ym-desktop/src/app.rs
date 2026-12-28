@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Vec2};
 use ym_api::{Album, Artist, DownloadQuality, Playlist, Track, YandexMusicClient};
 
-use crate::types::{BgMsg, LaunchOptions, Node, RepeatMode, SignIn, VisMode};
+use crate::types::{BgMsg, LaunchOptions, Node, RepeatMode, SearchResults, SignIn, VisMode};
 use crate::analyzer::Analyzer;
 use crate::audio;
 use crate::constants::*;
@@ -15,6 +15,8 @@ use crate::util::*;
 
 /// Default number of tracks to keep buffered in My Wave before fetching more.
 pub(crate) const DEFAULT_WAVE_PREFETCH: usize = 10;
+/// Upper bound on search result pages fetched in one session.
+const MAX_SEARCH_PAGES: u32 = 10;
 
 pub(crate) struct App {
     pub(crate) client: YandexMusicClient,
@@ -22,6 +24,7 @@ pub(crate) struct App {
     pub(crate) tx: Sender<BgMsg>,
     pub(crate) rx: Receiver<BgMsg>,
 
+    pub(crate) library_loading: bool,
     pub(crate) account: Option<String>,
     pub(crate) liked: Vec<Track>,
     pub(crate) playlists: Vec<Playlist>,
@@ -40,8 +43,8 @@ pub(crate) struct App {
     pub(crate) open_artists: bool,
     pub(crate) open_podcasts: bool,
     pub(crate) search: String,
-    pub(crate) search_kind: ym_api::SearchType,
     pub(crate) searching: bool,
+    pub(crate) search_results: Option<SearchResults>,
     pub(crate) wave_active: bool,
     pub(crate) wave_loading: bool,
     pub(crate) wave_queue: Option<String>,
@@ -107,6 +110,7 @@ impl App {
             rt,
             tx,
             rx,
+            library_loading: has_token && !options.start_signin,
             account: None,
             liked: Vec::new(),
             playlists: Vec::new(),
@@ -124,8 +128,8 @@ impl App {
             open_artists: false,
             open_podcasts: false,
             search: String::new(),
-            search_kind: ym_api::SearchType::Track,
             searching: false,
+            search_results: None,
             wave_active: false,
             wave_loading: false,
             wave_queue: None,
@@ -288,6 +292,7 @@ impl App {
             Ok(()) => String::from("SIGNED IN · TOKEN SAVED TO .ENV.LOCAL"),
             Err(error) => format!("SIGNED IN · CANNOT SAVE TOKEN: {error}"),
         };
+        self.library_loading = true;
         self.load_library();
     }
 
@@ -319,6 +324,7 @@ impl App {
         self.open_wave = false;
         self.open_favourite = true;
         self.open_playlists = false;
+        self.library_loading = false;
         self.status = if self.token_from_env {
             String::from("SIGNED OUT · REMOVE YM_TOKEN FROM THE ENV TO STAY OUT")
         } else {
@@ -458,63 +464,123 @@ impl App {
         });
     }
 
-    pub(crate) fn run_search(&self, text: String) {
+    /// Search all categories at once: tracks, artists, albums, playlists and podcasts.
+    pub(crate) fn run_search(&mut self, text: String) {
+        self.searching = true;
         let client = self.client.clone();
         let tx = self.tx.clone();
-        let kind = self.search_kind;
         self.rt.spawn(async move {
-            match client.search(&text, kind, 0).await {
-                Ok(found) => {
-                    let mut tracks = Vec::new();
-                    let title = match kind {
-                        ym_api::SearchType::Track => {
-                            let found_tracks = found.tracks.map(|s| s.results).unwrap_or_default();
-                            let count = found_tracks.len();
-                            tracks = found_tracks;
-                            format!("SEARCH: {} · {} TRACKS", text.to_uppercase(), count)
-                        }
-                        ym_api::SearchType::Album => {
-                            let albums = found.albums.map(|s| s.results).unwrap_or_default();
-                            let count = albums.len();
-                            // Load tracks from the first album for playback.
-                            if let Some(album) = albums.first() {
-                                if let Ok(full) = client.album_with_tracks(&album.id.to_string()).await {
-                                    tracks = full.tracks().cloned().collect();
-                                }
-                            }
-                            format!("SEARCH: {} · {} ALBUMS", text.to_uppercase(), count)
-                        }
-                        ym_api::SearchType::Artist => {
-                            let artists = found.artists.map(|s| s.results).unwrap_or_default();
-                            let count = artists.len();
-                            if let Some(artist) = artists.first() {
-                                if let Some(id) = artist.id.as_ref() {
-                                    if let Ok(result) = client.artist_tracks(&id.to_string(), 0).await {
-                                        tracks = result.tracks;
-                                    }
-                                }
-                            }
-                            format!("SEARCH: {} · {} ARTISTS", text.to_uppercase(), count)
-                        }
-                        ym_api::SearchType::Playlist => {
-                            let playlists = found.playlists.map(|s| s.results).unwrap_or_default();
-                            let count = playlists.len();
-                            format!("SEARCH: {} · {} PLAYLISTS", text.to_uppercase(), count)
-                        }
-                        ym_api::SearchType::All => {
-                            let found_tracks = found.tracks.map(|s| s.results).unwrap_or_default();
-                            let count = found_tracks.len();
-                            tracks = found_tracks;
-                            format!("SEARCH: {} · {} TRACKS", text.to_uppercase(), count)
-                        }
-                    };
-                    let _ = tx.send(BgMsg::List { title, tracks });
+            match client.search(&text, ym_api::SearchType::All, 0).await {
+                Ok(result) => {
+                    let _ = tx.send(BgMsg::SearchPage {
+                        query: text,
+                        page: 0,
+                        result: Box::new(result),
+                    });
                 }
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::SearchError {
+                        query: text,
+                        error: error.to_string(),
+                    });
                 }
             }
         });
+    }
+
+    /// Request the next page of grouped search results.
+    pub(crate) fn load_search_more(&mut self) {
+        let Some(results) = self.search_results.as_mut() else {
+            return;
+        };
+        if results.loading_more || !results.has_more {
+            return;
+        }
+        let query = results.query.clone();
+        let page = results.page;
+        results.loading_more = true;
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match client.search(&query, ym_api::SearchType::All, page).await {
+                Ok(result) => {
+                    let _ = tx.send(BgMsg::SearchPage {
+                        query,
+                        page,
+                        result: Box::new(result),
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::SearchError {
+                        query,
+                        error: error.to_string(),
+                    });
+                }
+            }
+        });
+    }
+
+    /// Load another search page before the listener reaches the end of the list.
+    pub(crate) fn maybe_extend_search(&mut self) {
+        if !matches!(self.node, Node::SearchTracks | Node::SearchEpisodes) {
+            return;
+        }
+        let Some(results) = &self.search_results else {
+            return;
+        };
+        if results.loading_more || !results.has_more {
+            return;
+        }
+        if buffer_low(self.list.len(), self.selection, self.wave_prefetch) {
+            self.load_search_more();
+        }
+    }
+
+    fn apply_search_page(&mut self, query: String, page: u32, result: Box<ym_api::SearchResult>) {
+        let incoming = SearchGroups::from_result(&result);
+        let has_results = incoming.any();
+        let fresh = page == 0
+            || self
+                .search_results
+                .as_ref()
+                .map(|results| results.query != query)
+                .unwrap_or(true);
+
+        if fresh {
+            let mut results = SearchResults {
+                query: query.clone(),
+                open: true,
+                ..Default::default()
+            };
+            incoming.merge_into(&mut results);
+            results.page = 1;
+            results.has_more = has_results && results.page <= MAX_SEARCH_PAGES;
+            self.search_results = Some(results);
+            self.reset_wave();
+            self.node = Node::SearchTracks;
+            self.selection = None;
+            self.list = self.search_results.as_ref().unwrap().tracks.clone();
+        } else if let Some(results) = self.search_results.as_mut() {
+            incoming.merge_into(results);
+            results.page = page + 1;
+            results.has_more = has_results && results.page <= MAX_SEARCH_PAGES;
+            match self.node {
+                Node::SearchTracks => self.list = results.tracks.clone(),
+                Node::SearchEpisodes => self.list = results.episodes.clone(),
+                _ => {}
+            }
+        }
+
+        self.list_title = format!(
+            "SEARCH: {} · {} TRACKS",
+            query.to_uppercase(),
+            self.list.len()
+        );
+        self.status = self.list_title.clone();
+        self.searching = false;
+        if let Some(results) = self.search_results.as_mut() {
+            results.loading_more = false;
+        }
     }
 
     pub(crate) fn play_index(&mut self, index: usize) {
@@ -639,6 +705,7 @@ impl App {
                         self.liked.len(),
                         self.playlists.len()
                     );
+                    self.library_loading = false;
                     if self.autoplay && !self.list.is_empty() {
                         self.autoplay = false;
                         self.volume = 0.0;
@@ -666,7 +733,9 @@ impl App {
                     if self.wave_queue.as_deref() == Some(queue.as_str()) {
                         self.wave_loading = false;
                         if self.wave_active && self.node == Node::MyWave {
-                            let added = append_unique_tracks(&mut self.list, tracks);
+                            let added = append_unique(&mut self.list, tracks, |track| {
+                                track.id.to_string()
+                            });
                             self.list_title = format!("MY WAVE · {} TRACKS", self.list.len());
                             self.status = if added > 0 {
                                 self.list_title.clone()
@@ -689,6 +758,16 @@ impl App {
                         self.wave_waiting = false;
                         self.status = error.to_uppercase();
                     }
+                }
+                BgMsg::SearchPage { query, page, result } => {
+                    self.apply_search_page(query, page, result);
+                }
+                BgMsg::SearchError { query, error } => {
+                    self.searching = false;
+                    if let Some(results) = self.search_results.as_mut().filter(|r| r.query == query) {
+                        results.loading_more = false;
+                    }
+                    self.status = error.to_uppercase();
                 }
                 BgMsg::Lyrics { track_id, text } => {
                     if self.current.as_ref().map(|t| t.id.to_string()).as_deref() == Some(track_id.as_str()) {
@@ -745,6 +824,7 @@ impl App {
                 BgMsg::Error(error) => {
                     self.buffering = false;
                     self.searching = false;
+                    self.library_loading = false;
                     self.status = error.to_uppercase();
                 }
             }
@@ -781,6 +861,25 @@ impl App {
             Node::Podcast { id, title } => {
                 self.load_album(id.clone(), title.clone());
                 self.status = String::from("LOADING PODCAST");
+            }
+            Node::SearchTracks | Node::SearchEpisodes => {
+                if let Some(results) = &self.search_results {
+                    self.list = match node {
+                        Node::SearchEpisodes => results.episodes.clone(),
+                        _ => results.tracks.clone(),
+                    };
+                    let kind = if matches!(node, Node::SearchEpisodes) {
+                        "EPISODES"
+                    } else {
+                        "TRACKS"
+                    };
+                    self.list_title = format!(
+                        "SEARCH: {} · {} {kind}",
+                        results.query.to_uppercase(),
+                        self.list.len()
+                    );
+                    self.status = self.list_title.clone();
+                }
             }
         }
         self.node = node;
@@ -845,27 +944,84 @@ impl App {
         if !self.wave_active || self.node != Node::MyWave || self.wave_loading {
             return;
         }
-        if wave_needs_more(self.list.len(), self.selection, self.wave_prefetch) {
+        if buffer_low(self.list.len(), self.selection, self.wave_prefetch) {
             self.load_wave_more();
         }
     }
 }
 
-/// Append new rotor tracks, skipping ids already in the queue.
-/// Returns how many tracks were added.
-fn append_unique_tracks(list: &mut Vec<Track>, incoming: Vec<Track>) -> usize {
-    let mut known: HashSet<String> = list.iter().map(|track| track.id.to_string()).collect();
+/// The results of one search page, split by category.
+struct SearchGroups {
+    tracks: Vec<Track>,
+    episodes: Vec<Track>,
+    artists: Vec<ym_api::Artist>,
+    albums: Vec<ym_api::Album>,
+    playlists: Vec<ym_api::Playlist>,
+    podcasts: Vec<ym_api::Album>,
+}
+
+fn section_items<T: Clone>(section: Option<&ym_api::SearchSection<T>>) -> Vec<T> {
+    section.map(|s| s.results.clone()).unwrap_or_default()
+}
+
+impl SearchGroups {
+    fn from_result(result: &ym_api::SearchResult) -> Self {
+        Self {
+            tracks: section_items(result.tracks.as_ref()),
+            episodes: section_items(result.podcast_episodes.as_ref()),
+            artists: section_items(result.artists.as_ref()),
+            albums: section_items(result.albums.as_ref()),
+            playlists: section_items(result.playlists.as_ref()),
+            podcasts: section_items(result.podcasts.as_ref()),
+        }
+    }
+
+    fn any(&self) -> bool {
+        !self.tracks.is_empty()
+            || !self.episodes.is_empty()
+            || !self.artists.is_empty()
+            || !self.albums.is_empty()
+            || !self.playlists.is_empty()
+            || !self.podcasts.is_empty()
+    }
+
+    fn merge_into(self, results: &mut SearchResults) {
+        append_unique(&mut results.tracks, self.tracks, |track| {
+            track.id.to_string()
+        });
+        append_unique(&mut results.episodes, self.episodes, |track| {
+            track.id.to_string()
+        });
+        append_unique(&mut results.artists, self.artists, |artist| {
+            artist.id.as_ref().map(|id| id.to_string()).unwrap_or_else(|| artist.name.clone())
+        });
+        append_unique(&mut results.albums, self.albums, |album| album.id.to_string());
+        append_unique(&mut results.podcasts, self.podcasts, |album| album.id.to_string());
+        append_unique(&mut results.playlists, self.playlists, |playlist| {
+            let kind = playlist.kind.as_ref().map(|id| id.to_string()).unwrap_or_default();
+            (kind, playlist.playlist_uuid.clone().unwrap_or_default())
+        });
+    }
+}
+
+/// Extend `list` with items whose key is not already present.
+/// Returns how many items were added.
+fn append_unique<T, K>(list: &mut Vec<T>, incoming: Vec<T>, key: impl Fn(&T) -> K) -> usize
+where
+    K: Eq + std::hash::Hash,
+{
+    let mut known: HashSet<K> = list.iter().map(&key).collect();
     let mut added = 0;
-    for track in incoming {
-        if known.insert(track.id.to_string()) {
-            list.push(track);
+    for item in incoming {
+        if known.insert(key(&item)) {
+            list.push(item);
             added += 1;
         }
     }
     added
 }
 
-fn wave_needs_more(list_len: usize, selection: Option<usize>, margin: usize) -> bool {
+fn buffer_low(list_len: usize, selection: Option<usize>, margin: usize) -> bool {
     let remaining = selection
         .map(|index| list_len.saturating_sub(index + 1))
         .unwrap_or(list_len);
@@ -939,9 +1095,10 @@ mod tests {
     #[test]
     fn wave_append_skips_duplicate_tracks() {
         let mut list = vec![track("1"), track("2")];
-        let added = append_unique_tracks(
+        let added = append_unique(
             &mut list,
             vec![track("2"), track("3"), track("3"), track("4")],
+            |t| t.id.to_string(),
         );
         assert_eq!(added, 2);
         assert_eq!(
@@ -951,12 +1108,61 @@ mod tests {
     }
 
     #[test]
-    fn wave_prefetches_when_buffer_runs_low() {
+    fn buffer_prefetches_when_running_low() {
         let margin = DEFAULT_WAVE_PREFETCH;
-        assert!(wave_needs_more(5, None, margin));
-        assert!(wave_needs_more(5, Some(0), margin));
-        assert!(!wave_needs_more(20, Some(0), margin));
-        assert!(wave_needs_more(20, Some(10), margin));
-        assert!(!wave_needs_more(20, Some(8), margin));
+        assert!(buffer_low(5, None, margin));
+        assert!(buffer_low(5, Some(0), margin));
+        assert!(!buffer_low(20, Some(0), margin));
+        assert!(buffer_low(20, Some(10), margin));
+        assert!(!buffer_low(20, Some(8), margin));
+    }
+
+    fn section<T>(items: Vec<T>) -> ym_api::SearchSection<T> {
+        ym_api::SearchSection {
+            total: None,
+            per_page: None,
+            pager: None,
+            results: items,
+        }
+    }
+
+    #[test]
+    fn search_results_collect_all_groups_and_append_new_pages() {
+        let album = |id: &str| ym_api::Album {
+            id: ym_api::YandexId::new(id),
+            ..Default::default()
+        };
+        let artist = |id: &str, name: &str| ym_api::Artist {
+            id: Some(ym_api::YandexId::new(id)),
+            name: name.to_string(),
+            ..Default::default()
+        };
+
+        let first = ym_api::SearchResult {
+            tracks: Some(section(vec![track("1"), track("2")])),
+            artists: Some(section(vec![artist("a", "Metallica")])),
+            albums: Some(section(vec![album("al1")])),
+            playlists: None,
+            podcasts: Some(section(vec![album("pod1")])),
+            podcast_episodes: Some(section(vec![track("e1")])),
+            ..Default::default()
+        };
+        let second = ym_api::SearchResult {
+            tracks: Some(section(vec![track("2"), track("3")])),
+            podcasts: Some(section(vec![album("pod2")])),
+            ..Default::default()
+        };
+
+        let mut results = SearchResults::default();
+        let first_groups = SearchGroups::from_result(&first);
+        assert!(first_groups.any());
+        first_groups.merge_into(&mut results);
+        SearchGroups::from_result(&second).merge_into(&mut results);
+
+        assert_eq!(results.tracks.len(), 3);
+        assert_eq!(results.artists.len(), 1);
+        assert_eq!(results.albums.len(), 1);
+        assert_eq!(results.podcasts.len(), 2);
+        assert_eq!(results.episodes.len(), 1);
     }
 }

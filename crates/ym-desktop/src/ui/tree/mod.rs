@@ -4,6 +4,7 @@ mod albums;
 mod artists;
 mod favourite;
 mod podcasts;
+mod search;
 mod wave;
 
 impl App {
@@ -33,19 +34,16 @@ impl App {
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
 
-                self.draw_wave_section(ui, &mut select);
-                self.draw_favourite_section(ui, &mut select);
-                self.draw_albums_section(ui, &mut select);
-                self.draw_artists_section(ui, &mut select);
-                self.draw_podcasts_section(ui, &mut select);
+                self.draw_search_section(ui, &mut select);
 
-                if self.liked.is_empty()
-                    && self.playlists.is_empty()
-                    && self.albums.is_empty()
-                    && self.artists.is_empty()
-                    && self.podcasts.is_empty()
-                {
+                if self.library_loading {
                     empty_hint(ui, "LOADING LIBRARY...");
+                } else {
+                    self.draw_wave_section(ui, &mut select);
+                    self.draw_favourite_section(ui, &mut select);
+                    self.draw_albums_section(ui, &mut select);
+                    self.draw_artists_section(ui, &mut select);
+                    self.draw_podcasts_section(ui, &mut select);
                 }
             });
 
@@ -55,7 +53,19 @@ impl App {
     }
 
     fn tree_panel_height(&self) -> f32 {
-        let mut rows = 2usize;
+        let mut rows = if self.library_loading {
+            1
+        } else {
+            self.library_tree_rows()
+        };
+        if let Some(results) = &self.search_results {
+            rows += search_tree_rows(results);
+        }
+        (34.0 + rows as f32 * 19.0).clamp(110.0, 340.0)
+    }
+
+    fn library_tree_rows(&self) -> usize {
+        let mut rows = 2;
         if self.open_wave {
             rows += 1;
         }
@@ -80,6 +90,26 @@ impl App {
         } else {
             rows += 1;
         }
-        (34.0 + rows as f32 * 19.0).clamp(110.0, 340.0)
+        rows
     }
+}
+
+fn search_tree_rows(results: &SearchResults) -> usize {
+    if !results.open {
+        return 1;
+    }
+    let mut rows = 7; // root, TRACKS, EPISODES and four entity group headers
+    if results.open_artists {
+        rows += results.artists.len();
+    }
+    if results.open_albums {
+        rows += results.albums.len();
+    }
+    if results.open_playlists {
+        rows += results.playlists.len();
+    }
+    if results.open_podcasts {
+        rows += results.podcasts.len();
+    }
+    rows
 }
