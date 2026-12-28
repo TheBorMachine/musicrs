@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -6,11 +7,14 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Vec2};
 use ym_api::{Album, Artist, DownloadQuality, Playlist, Track, YandexMusicClient};
 
-use crate::types::{BgMsg, Node, RepeatMode, SignIn, VisMode};
+use crate::types::{BgMsg, LaunchOptions, Node, RepeatMode, SignIn, VisMode};
 use crate::analyzer::Analyzer;
 use crate::audio;
 use crate::constants::*;
 use crate::util::*;
+
+/// Default number of tracks to keep buffered in My Wave before fetching more.
+pub(crate) const DEFAULT_WAVE_PREFETCH: usize = 10;
 
 pub(crate) struct App {
     pub(crate) client: YandexMusicClient,
@@ -38,6 +42,11 @@ pub(crate) struct App {
     pub(crate) search: String,
     pub(crate) search_kind: ym_api::SearchType,
     pub(crate) searching: bool,
+    pub(crate) wave_active: bool,
+    pub(crate) wave_loading: bool,
+    pub(crate) wave_queue: Option<String>,
+    pub(crate) wave_waiting: bool,
+    pub(crate) wave_prefetch: usize,
 
     pub(crate) current: Option<Track>,
     pub(crate) lyrics: Option<String>,
@@ -70,11 +79,7 @@ impl App {
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         client: YandexMusicClient,
-        screenshot: Option<String>,
-        autoplay: bool,
-        initial_mode: VisMode,
-        start_signin: bool,
-        token_from_env: bool,
+        options: LaunchOptions,
     ) -> Self {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = BG;
@@ -121,6 +126,11 @@ impl App {
             search: String::new(),
             search_kind: ym_api::SearchType::Track,
             searching: false,
+            wave_active: false,
+            wave_loading: false,
+            wave_queue: None,
+            wave_waiting: false,
+            wave_prefetch: options.wave_prefetch,
             current: None,
             lyrics: None,
             lyrics_track: None,
@@ -141,7 +151,7 @@ impl App {
             },
             audio,
             analyzer: Analyzer::new(),
-            vis_mode: initial_mode,
+            vis_mode: options.initial_mode,
             last_frame: Instant::now(),
             status: if has_token {
                 String::from("CONNECTING")
@@ -149,14 +159,14 @@ impl App {
                 String::from("NO TOKEN")
             },
             started: Instant::now(),
-            screenshot,
+            screenshot: options.screenshot,
             screenshot_wanted: false,
-            autoplay,
+            autoplay: options.autoplay,
             signin: None,
             signin_gen: 0,
-            token_from_env,
+            token_from_env: options.token_from_env,
         };
-        if start_signin {
+        if options.start_signin {
             app.start_sign_in();
         } else {
             app.load_library();
@@ -578,6 +588,10 @@ impl App {
                 if index + 1 >= self.list.len() {
                     if self.repeat == RepeatMode::Playlist {
                         0
+                    } else if self.wave_loading && self.wave_active {
+                        self.wave_waiting = true;
+                        self.status = String::from("LOADING MY WAVE");
+                        return;
                     } else {
                         self.status = String::from("END OF LIST");
                         return;
@@ -637,6 +651,44 @@ impl App {
                     self.list_title = title;
                     self.searching = false;
                     self.status = self.list_title.clone();
+                    self.reset_wave();
+                }
+                BgMsg::Wave { tracks } => {
+                    self.list = tracks;
+                    self.selection = None;
+                    self.list_title = format!("MY WAVE · {} TRACKS", self.list.len());
+                    self.searching = false;
+                    self.status = self.list_title.clone();
+                    self.reset_wave();
+                    self.wave_active = true;
+                }
+                BgMsg::WaveAppend { queue, tracks } => {
+                    if self.wave_queue.as_deref() == Some(queue.as_str()) {
+                        self.wave_loading = false;
+                        if self.wave_active && self.node == Node::MyWave {
+                            let added = append_unique_tracks(&mut self.list, tracks);
+                            self.list_title = format!("MY WAVE · {} TRACKS", self.list.len());
+                            self.status = if added > 0 {
+                                self.list_title.clone()
+                            } else {
+                                String::from("MY WAVE · NO NEW TRACKS")
+                            };
+                            if self.wave_waiting {
+                                self.wave_waiting = false;
+                                if added > 0 {
+                                    self.next_track();
+                                }
+                            }
+                        }
+                    }
+                }
+                BgMsg::WaveError { queue, error } => {
+                    if self.wave_queue.as_deref() == Some(queue.as_str()) {
+                        self.wave_loading = false;
+                        self.wave_queue = None;
+                        self.wave_waiting = false;
+                        self.status = error.to_uppercase();
+                    }
                 }
                 BgMsg::Lyrics { track_id, text } => {
                     if self.current.as_ref().map(|t| t.id.to_string()).as_deref() == Some(track_id.as_str()) {
@@ -703,6 +755,7 @@ impl App {
 
 impl App {
     pub(crate) fn select_node(&mut self, node: Node) {
+        self.reset_wave();
         match &node {
             Node::MyWave => {
                 self.load_wave();
@@ -734,6 +787,14 @@ impl App {
         self.selection = None;
     }
 
+    /// Clear the rotor request state without touching the current track list.
+    fn reset_wave(&mut self) {
+        self.wave_active = false;
+        self.wave_loading = false;
+        self.wave_queue = None;
+        self.wave_waiting = false;
+    }
+
     /// My Wave: the personal rotor station.
     pub(crate) fn load_wave(&self) {
         let client = self.client.clone();
@@ -742,10 +803,7 @@ impl App {
             match client.rotor_tracks("user:onyourwave", None).await {
                 Ok(sequence) => {
                     let tracks: Vec<Track> = sequence.tracks().cloned().collect();
-                    let _ = tx.send(BgMsg::List {
-                        title: format!("MY WAVE · {} TRACKS", tracks.len()),
-                        tracks,
-                    });
+                    let _ = tx.send(BgMsg::Wave { tracks });
                 }
                 Err(error) => {
                     let _ = tx.send(BgMsg::Error(error.to_string()));
@@ -753,7 +811,67 @@ impl App {
             }
         });
     }
+
+    /// Fetch the next My Wave batch using the last loaded track as `queue`.
+    fn load_wave_more(&mut self) {
+        let Some(queue) = self.list.last().map(|track| track.id.to_string()) else {
+            return;
+        };
+        if self.wave_loading || self.wave_queue.as_deref() == Some(queue.as_str()) {
+            return;
+        }
+        self.wave_loading = true;
+        self.wave_queue = Some(queue.clone());
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match client.rotor_tracks("user:onyourwave", Some(&queue)).await {
+                Ok(sequence) => {
+                    let tracks: Vec<Track> = sequence.tracks().cloned().collect();
+                    let _ = tx.send(BgMsg::WaveAppend { queue, tracks });
+                }
+                Err(error) => {
+                    let _ = tx.send(BgMsg::WaveError {
+                        queue,
+                        error: error.to_string(),
+                    });
+                }
+            }
+        });
+    }
+
+    /// My Wave keeps growing in the background as the queue runs low.
+    pub(crate) fn maybe_extend_wave(&mut self) {
+        if !self.wave_active || self.node != Node::MyWave || self.wave_loading {
+            return;
+        }
+        if wave_needs_more(self.list.len(), self.selection, self.wave_prefetch) {
+            self.load_wave_more();
+        }
+    }
 }
+
+/// Append new rotor tracks, skipping ids already in the queue.
+/// Returns how many tracks were added.
+fn append_unique_tracks(list: &mut Vec<Track>, incoming: Vec<Track>) -> usize {
+    let mut known: HashSet<String> = list.iter().map(|track| track.id.to_string()).collect();
+    let mut added = 0;
+    for track in incoming {
+        if known.insert(track.id.to_string()) {
+            list.push(track);
+            added += 1;
+        }
+    }
+    added
+}
+
+fn wave_needs_more(list_len: usize, selection: Option<usize>, margin: usize) -> bool {
+    let remaining = selection
+        .map(|index| list_len.saturating_sub(index + 1))
+        .unwrap_or(list_len);
+    remaining <= margin
+}
+
 
 impl App {
     pub(crate) fn toggle_playback(&mut self) {
@@ -804,5 +922,41 @@ impl Drop for App {
             RepeatMode::Track => "Track",
         };
         save_session(self.volume, self.shuffle, repeat);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            id: ym_api::YandexId::new(id),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn wave_append_skips_duplicate_tracks() {
+        let mut list = vec![track("1"), track("2")];
+        let added = append_unique_tracks(
+            &mut list,
+            vec![track("2"), track("3"), track("3"), track("4")],
+        );
+        assert_eq!(added, 2);
+        assert_eq!(
+            list.iter().map(|t| t.id.to_string()).collect::<Vec<_>>(),
+            ["1", "2", "3", "4"]
+        );
+    }
+
+    #[test]
+    fn wave_prefetches_when_buffer_runs_low() {
+        let margin = DEFAULT_WAVE_PREFETCH;
+        assert!(wave_needs_more(5, None, margin));
+        assert!(wave_needs_more(5, Some(0), margin));
+        assert!(!wave_needs_more(20, Some(0), margin));
+        assert!(wave_needs_more(20, Some(10), margin));
+        assert!(!wave_needs_more(20, Some(8), margin));
     }
 }

@@ -125,7 +125,8 @@ What it does:
 - Right side: the track display, the visualizer and the transport.
 - Plays audio through the default output device. Click a track twice to play it.
 - Transport buttons, seek bar, volume slider, shuffle and repeat.
-- `MY WAVE` loads the personal rotor station (`user:onyourwave`).
+- `MY WAVE` loads the personal rotor station (`user:onyourwave`) and keeps
+  fetching new tracks in the background as the queue runs low.
 - Sign in and out in the window. The `SIGN IN` button starts OAuth Device Flow:
   the dialog shows a short code and a copy button, and the app opens the page
   in your browser. The token goes to `.env.local`. `SIGN OUT` drops the token
@@ -168,7 +169,11 @@ cargo run -p ym-desktop -- --screenshot /tmp/ui.png   # save one frame and quit
 cargo run -p ym-desktop -- --selftest 57703         # check download, audio and analysis, muted
 cargo run -p ym-desktop -- --vis wave               # pick a visualizer mode
 cargo run -p ym-desktop -- --signin                  # open the sign-in dialog at start
+cargo run -p ym-desktop -- --wave-prefetch 15        # My Wave buffer size (default 10)
 ```
+
+My Wave starts fetching the next rotor batch when the remaining queue drops to
+`YM_WAVE_PREFETCH` tracks (default `10`); `--wave-prefetch <N>` overrides it.
 
 ## Desktop notes
 

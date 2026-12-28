@@ -17,6 +17,19 @@ pub(crate) enum BgMsg {
         title: String,
         tracks: Vec<Track>,
     },
+    /// First batch of the My Wave rotor station.
+    Wave {
+        tracks: Vec<Track>,
+    },
+    /// Next My Wave batch, requested with the last track id as `queue`.
+    WaveAppend {
+        queue: String,
+        tracks: Vec<Track>,
+    },
+    WaveError {
+        queue: String,
+        error: String,
+    },
     Lyrics {
         track_id: String,
         text: String,
@@ -121,6 +134,16 @@ pub(crate) enum Action {
     SignOut,
 }
 
+/// Startup options parsed from the command line and environment.
+pub(crate) struct LaunchOptions {
+    pub(crate) screenshot: Option<String>,
+    pub(crate) autoplay: bool,
+    pub(crate) initial_mode: VisMode,
+    pub(crate) start_signin: bool,
+    pub(crate) token_from_env: bool,
+    pub(crate) wave_prefetch: usize,
+}
+
 /// A device-flow sign-in in progress. The dialog shows the code.
 pub(crate) struct SignIn {
     pub(crate) gen: u64,
@@ -130,4 +153,3 @@ pub(crate) struct SignIn {
     pub(crate) error: Option<String>,
     pub(crate) cancel: Arc<AtomicBool>,
 }
-

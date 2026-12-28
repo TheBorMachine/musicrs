@@ -18,8 +18,8 @@ use eframe::egui::{self};
 use crate::analyzer::Analyzer;
 use ym_api::{DownloadQuality, YandexMusicClient};
 
-use crate::app::App;
-use crate::types::VisMode;
+use crate::app::{App, DEFAULT_WAVE_PREFETCH};
+use crate::types::{LaunchOptions, VisMode};
 use crate::util::{token_from_dotenv, token_from_file};
 
 fn main() -> eframe::Result {
@@ -33,6 +33,10 @@ fn main() -> eframe::Result {
     let mut autoplay = false;
     let mut start_signin = false;
     let mut initial_mode = VisMode::Bars;
+    let mut wave_prefetch = std::env::var("YM_WAVE_PREFETCH")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_WAVE_PREFETCH);
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -42,6 +46,11 @@ fn main() -> eframe::Result {
             "--vis" => {
                 if let Some(mode) = args.next().as_deref().and_then(VisMode::parse) {
                     initial_mode = mode;
+                }
+            }
+            "--wave-prefetch" => {
+                if let Some(value) = args.next().and_then(|value| value.parse().ok()) {
+                    wave_prefetch = value;
                 }
             }
             "--autoplay" => autoplay = true,
@@ -77,11 +86,14 @@ fn main() -> eframe::Result {
             Ok(Box::new(App::new(
                 cc,
                 client,
-                screenshot,
-                autoplay,
-                initial_mode,
-                start_signin,
-                env_token.is_some(),
+                LaunchOptions {
+                    screenshot,
+                    autoplay,
+                    initial_mode,
+                    start_signin,
+                    token_from_env: env_token.is_some(),
+                    wave_prefetch,
+                },
             )))
         }),
     )

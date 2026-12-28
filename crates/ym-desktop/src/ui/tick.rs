@@ -34,6 +34,7 @@ impl App {
     /// Work done before the window is drawn: messages, audio analysis, keys.
     pub(crate) fn tick(&mut self, ctx: &egui::Context) {
         self.handle_messages();
+        self.maybe_extend_wave();
         self.update_analyzer();
         self.handle_shortcuts(ctx);
         self.handle_track_end();
