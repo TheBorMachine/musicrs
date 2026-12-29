@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Vec2};
 use ym_api::{Album, Artist, DownloadQuality, Playlist, Track, YandexMusicClient};
 
-use crate::types::{BgMsg, LaunchOptions, Node, RepeatMode, SearchResults, SignIn, VisMode};
+use crate::types::{
+    BgMsg, LaunchOptions, Node, Notice, NoticeKind, RepeatMode, SearchResults, SignIn, VisMode,
+};
 use crate::analyzer::Analyzer;
 use crate::audio;
 use crate::constants::*;
@@ -15,6 +17,8 @@ use crate::util::*;
 
 /// Default number of tracks to keep buffered in My Wave before fetching more.
 pub(crate) const DEFAULT_WAVE_PREFETCH: usize = 10;
+/// Maximum number of notifications stacked on screen at once.
+const MAX_NOTICES: usize = 4;
 /// Upper bound on search result pages fetched in one session.
 const MAX_SEARCH_PAGES: u32 = 10;
 
@@ -80,6 +84,9 @@ pub(crate) struct App {
     pub(crate) signin: Option<SignIn>,
     pub(crate) signin_gen: u64,
     pub(crate) token_from_env: bool,
+
+    pub(crate) notices: Vec<Notice>,
+    pub(crate) notice_gen: u64,
 }
 
 impl App {
@@ -177,6 +184,8 @@ impl App {
             signin: None,
             signin_gen: 0,
             token_from_env: options.token_from_env,
+            notices: Vec::new(),
+            notice_gen: 0,
         };
         app.saved_volume = if app.volume > 0.0 { app.volume } else { 0.8 };
         if options.start_signin {
@@ -185,6 +194,54 @@ impl App {
             app.load_library();
         }
         app
+    }
+
+    /// Show a transient notification instead of overwriting the status line.
+    pub(crate) fn notify(&mut self, kind: NoticeKind, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(existing) = self.notices.iter_mut().find(|n| n.message == message) {
+            existing.kind = kind;
+            existing.created = Instant::now();
+            return;
+        }
+        self.notice_gen += 1;
+        self.notices.push(Notice {
+            id: self.notice_gen,
+            kind,
+            message,
+            created: Instant::now(),
+        });
+        if self.notices.len() > MAX_NOTICES {
+            self.notices.remove(0);
+        }
+    }
+
+    pub(crate) fn notify_error(&mut self, message: impl Into<String>) {
+        self.notify(NoticeKind::Error, message);
+    }
+
+    pub(crate) fn notify_warning(&mut self, message: impl Into<String>) {
+        self.notify(NoticeKind::Warning, message);
+    }
+
+    pub(crate) fn notify_info(&mut self, message: impl Into<String>) {
+        self.notify(NoticeKind::Info, message);
+    }
+
+    pub(crate) fn tick_notices(&mut self) {
+        self.notices
+            .retain(|notice| notice.created.elapsed() < notice.kind.lifetime());
+    }
+
+    pub(crate) fn dismiss_notice(&mut self, id: u64) {
+        self.notices.retain(|notice| notice.id != id);
+    }
+
+    /// Keep a notification visible while the pointer rests on it.
+    pub(crate) fn hold_notice(&mut self, id: u64) {
+        if let Some(notice) = self.notices.iter_mut().find(|notice| notice.id == id) {
+            notice.created = Instant::now();
+        }
     }
 
     /// Start the OAuth device flow: get a code, show it, wait for the token.
@@ -297,10 +354,10 @@ impl App {
         self.open_wave = false;
         self.open_favourite = true;
         self.open_playlists = false;
-        self.status = match saved {
-            Ok(()) => String::from("SIGNED IN · TOKEN SAVED TO .ENV.LOCAL"),
-            Err(error) => format!("SIGNED IN · CANNOT SAVE TOKEN: {error}"),
-        };
+        self.status = String::from("SIGNED IN");
+        if let Err(error) = saved {
+            self.notify_warning(format!("Cannot save token to .env.local: {error}"));
+        }
         self.library_loading = true;
         self.load_library();
     }
@@ -334,14 +391,12 @@ impl App {
         self.open_favourite = true;
         self.open_playlists = false;
         self.library_loading = false;
-        self.status = if self.token_from_env {
-            String::from("SIGNED OUT · REMOVE YM_TOKEN FROM THE ENV TO STAY OUT")
-        } else {
-            match cleared {
-                Ok(()) => String::from("SIGNED OUT"),
-                Err(error) => format!("SIGNED OUT · CANNOT EDIT .ENV.LOCAL: {error}"),
-            }
-        };
+        self.status = String::from("SIGNED OUT");
+        if self.token_from_env {
+            self.notify_warning("Remove YM_TOKEN from the environment to stay signed out");
+        } else if let Err(error) = cleared {
+            self.notify_warning(format!("Cannot edit .env.local: {error}"));
+        }
     }
 
     pub(crate) fn load_library(&self) {
@@ -349,7 +404,7 @@ impl App {
         let tx = self.tx.clone();
         if client.token().is_none() {
             let _ = self.tx.send(BgMsg::Error(String::from(
-                "No token. Run `ym login`, then start the app again.",
+                "Sign in to load your library. Use the SIGN IN button in the title bar.",
             )));
             return;
         }
@@ -357,12 +412,16 @@ impl App {
             let uid = match client.account_status().await {
                 Ok(status) => status.uid(),
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load your library: {error}"
+                    )));
                     return;
                 }
             };
             let Some(uid) = uid else {
-                let _ = tx.send(BgMsg::Error(String::from("Token has no account.")));
+                let _ = tx.send(BgMsg::Error(String::from(
+                    "The signed-in token has no account.",
+                )));
                 return;
             };
             if let Ok(about) = client.account_about().await {
@@ -413,7 +472,9 @@ impl App {
             let uid = match client.account_status().await {
                 Ok(status) => status.uid(),
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load playlist \"{title}\": {error}"
+                    )));
                     return;
                 }
             };
@@ -429,7 +490,9 @@ impl App {
                     });
                 }
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load playlist \"{title}\": {error}"
+                    )));
                 }
             }
         });
@@ -448,7 +511,9 @@ impl App {
                     });
                 }
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load album \"{title}\": {error}"
+                    )));
                 }
             }
         });
@@ -467,7 +532,9 @@ impl App {
                     });
                 }
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load artist \"{name}\": {error}"
+                    )));
                 }
             }
         });
@@ -489,8 +556,8 @@ impl App {
                 }
                 Err(error) => {
                     let _ = tx.send(BgMsg::SearchError {
-                        query: text,
-                        error: error.to_string(),
+                        query: text.clone(),
+                        error: format!("Search for \"{text}\" failed: {error}"),
                     });
                 }
             }
@@ -521,8 +588,8 @@ impl App {
                 }
                 Err(error) => {
                     let _ = tx.send(BgMsg::SearchError {
-                        query,
-                        error: error.to_string(),
+                        query: query.clone(),
+                        error: format!("Could not load more results for \"{query}\": {error}"),
                     });
                 }
             }
@@ -630,17 +697,22 @@ impl App {
 
         let client = self.client.clone();
         let tx = self.tx.clone();
+        let track_name = track.title.clone();
         self.rt.spawn(async move {
             let quality = DownloadQuality::Lossless;
             let info = match client.file_info(&track.id, quality).await {
                 Ok(info) => info,
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load \"{track_name}\": {error}"
+                    )));
                     return;
                 }
             };
             let Some(url) = info.stream_url().map(str::to_string) else {
-                let _ = tx.send(BgMsg::Error(String::from("No stream URL for this track.")));
+                let _ = tx.send(BgMsg::Error(format!(
+                    "No playable stream for \"{track_name}\""
+                )));
                 return;
             };
             let bytes = match client
@@ -653,12 +725,16 @@ impl App {
                 Ok(response) => match response.bytes().await {
                     Ok(bytes) => bytes.to_vec(),
                     Err(error) => {
-                        let _ = tx.send(BgMsg::Error(error.to_string()));
+                        let _ = tx.send(BgMsg::Error(format!(
+                            "Could not download \"{track_name}\": {error}"
+                        )));
                         return;
                     }
                 },
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not download \"{track_name}\": {error}"
+                    )));
                     return;
                 }
             };
@@ -784,7 +860,7 @@ impl App {
                         self.wave_loading = false;
                         self.wave_queue = None;
                         self.wave_waiting = false;
-                        self.status = error.to_uppercase();
+                        self.notify_error(error);
                     }
                 }
                 BgMsg::SearchPage { query, page, result } => {
@@ -795,7 +871,7 @@ impl App {
                     if let Some(results) = self.search_results.as_mut().filter(|r| r.query == query) {
                         results.loading_more = false;
                     }
-                    self.status = error.to_uppercase();
+                    self.notify_error(error);
                 }
                 BgMsg::Lyrics { track_id, text } => {
                     if self.current.as_ref().map(|t| t.id.to_string()).as_deref() == Some(track_id.as_str()) {
@@ -805,6 +881,7 @@ impl App {
                 }
                 BgMsg::Audio { bytes, codec } => {
                     self.quality_label = codec;
+                    let mut audio_error = None;
                     match &mut self.audio {
                         Some(audio) => match audio.play_bytes(bytes) {
                             Ok(()) => {
@@ -815,13 +892,16 @@ impl App {
                             }
                             Err(error) => {
                                 self.buffering = false;
-                                self.status = format!("DECODE ERROR: {error}");
+                                audio_error = Some(format!("Cannot play audio: {error}"));
                             }
                         },
                         None => {
                             self.buffering = false;
-                            self.status = String::from("NO AUDIO DEVICE");
+                            audio_error = Some(String::from("No audio output device found"));
                         }
+                    }
+                    if let Some(message) = audio_error {
+                        self.notify_error(message);
                     }
                 }
                 BgMsg::AuthCode {
@@ -846,14 +926,15 @@ impl App {
                 BgMsg::AuthFailed { gen, msg } => {
                     if let Some(signin) = self.signin.as_mut().filter(|signin| signin.gen == gen) {
                         signin.error = Some(msg.clone());
-                        self.status = format!("SIGN IN FAILED: {msg}").to_uppercase();
+                        self.status = String::from("SIGN IN FAILED");
+                        self.notify_error(format!("Sign in failed: {msg}"));
                     }
                 }
                 BgMsg::Error(error) => {
                     self.buffering = false;
                     self.searching = false;
                     self.library_loading = false;
-                    self.status = error.to_uppercase();
+                    self.notify_error(error);
                 }
             }
         }
@@ -933,7 +1014,9 @@ impl App {
                     let _ = tx.send(BgMsg::Wave { tracks });
                 }
                 Err(error) => {
-                    let _ = tx.send(BgMsg::Error(error.to_string()));
+                    let _ = tx.send(BgMsg::Error(format!(
+                        "Could not load My Wave: {error}"
+                    )));
                 }
             }
         });
@@ -960,7 +1043,7 @@ impl App {
                 Err(error) => {
                     let _ = tx.send(BgMsg::WaveError {
                         queue,
-                        error: error.to_string(),
+                        error: format!("Could not load more My Wave tracks: {error}"),
                     });
                 }
             }

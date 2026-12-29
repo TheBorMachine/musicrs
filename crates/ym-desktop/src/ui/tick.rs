@@ -41,6 +41,7 @@ impl App {
         self.maybe_extend_wave();
         self.maybe_extend_search();
         self.update_analyzer();
+        self.tick_notices();
         self.handle_shortcuts(ctx);
         self.handle_track_end();
     }
@@ -65,6 +66,8 @@ impl App {
                 self.show_help = false;
             } else if let Some(id) = ctx.memory(|mem| mem.focused()) {
                 ctx.memory_mut(|mem| mem.surrender_focus(id));
+            } else if let Some(notice) = self.notices.last() {
+                self.dismiss_notice(notice.id);
             }
             return;
         }

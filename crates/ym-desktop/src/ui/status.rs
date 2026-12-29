@@ -10,7 +10,7 @@ impl App {
             egui::pos2(rect.left() + 4.0, rect.top()),
             egui::pos2(rect.right() - 118.0, rect.bottom()),
         );
-        let is_error = self.status.contains("ERROR") || self.status.contains("FAILED");
+        let is_error = self.status.contains("FAILED");
         painter.with_clip_rect(clip).text(
             egui::pos2(rect.left() + 6.0, rect.center().y),
             Align2::LEFT_CENTER,

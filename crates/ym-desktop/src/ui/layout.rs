@@ -19,6 +19,7 @@ impl App {
                 let mut action = self.draw_header(&mut ui);
                 action = self.draw_columns(&mut ui).or(action);
                 self.handle_action(action);
+                self.draw_notifications(ctx, content);
             });
     }
 

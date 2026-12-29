@@ -17,6 +17,7 @@ mod layout;
 mod lcd;
 mod list;
 mod lyrics;
+mod notices;
 mod right;
 mod screenshot;
 mod status;

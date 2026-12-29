@@ -63,7 +63,7 @@ impl App {
         if clicks.copy {
             if let Some(code) = &state.user_code {
                 ctx.copy_text(code.clone());
-                self.status = String::from("CODE COPIED");
+                self.notify_info("Sign-in code copied to clipboard");
             }
         }
         if clicks.open_page {

@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ym_api::{Album, Artist, Playlist, Track};
 
@@ -173,6 +173,40 @@ pub(crate) struct LaunchOptions {
     pub(crate) start_signin: bool,
     pub(crate) token_from_env: bool,
     pub(crate) wave_prefetch: usize,
+}
+
+/// Severity of a transient in-window notification.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeKind {
+    Error,
+    Warning,
+    Info,
+}
+
+impl NoticeKind {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            NoticeKind::Error => "ERROR",
+            NoticeKind::Warning => "WARNING",
+            NoticeKind::Info => "NOTICE",
+        }
+    }
+
+    pub(crate) fn lifetime(self) -> Duration {
+        match self {
+            NoticeKind::Error => Duration::from_secs(10),
+            NoticeKind::Warning => Duration::from_secs(7),
+            NoticeKind::Info => Duration::from_secs(4),
+        }
+    }
+}
+
+/// One auto-dismissing notification shown over the player.
+pub(crate) struct Notice {
+    pub(crate) id: u64,
+    pub(crate) kind: NoticeKind,
+    pub(crate) message: String,
+    pub(crate) created: Instant,
 }
 
 /// A device-flow sign-in in progress. The dialog shows the code.

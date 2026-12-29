@@ -173,7 +173,7 @@ Keyboard shortcuts:
 | `V` | Cycle visualizer mode |
 | `/`, `Ctrl+F` | Focus the search field |
 | `?`, `F1` | Show keyboard shortcuts (also the `KEYS` chip in the status bar) |
-| `Esc` | Close help, or leave the search field |
+| `Esc` | Close help, leave the search field, or dismiss the newest notification |
 
 Pressing `?` requires Shift on most keyboard layouts; `F1` is an alternative.
 
@@ -181,6 +181,13 @@ Pressing `?` requires Shift on most keyboard layouts; `F1` is an alternative.
 media keys instead of passing them to the app, hold `Fn` while pressing them or
 enable "Use F1, F2, etc. keys as standard function keys" in System Settings →
 Keyboard.
+
+Errors and warnings appear as stacked notifications in the top-right corner
+instead of replacing the status line. Each notification has an amber (error /
+warning) or green (info) accent, wraps long API errors, auto-dismisses after
+10 / 7 / 4 seconds, pauses while the pointer rests on it, and can be closed
+with its `X` button or `Esc`. Up to four notifications are shown at once;
+repeating the same message refreshes it instead of stacking duplicates.
 
 Flags for testing:
 
